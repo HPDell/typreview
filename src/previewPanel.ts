@@ -103,7 +103,7 @@ export class PreviewPanel {
   ) {
     this.source = document.getText();
     this.fileName = document.fileName;
-    const executable = process.platform === "win32" ? "typview-engine.exe" : "typview-engine";
+    const executable = process.platform === "win32" ? "typreview-engine.exe" : "typreview-engine";
     const engineUri = vscode.Uri.joinPath(
       extensionUri,
       "native",

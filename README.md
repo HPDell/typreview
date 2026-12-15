@@ -79,7 +79,7 @@ code --install-extension typreview-0.1.0.vsix
 
 ## 实现概述
 
-每个预览标签页使用一个常驻 `typview-engine` 进程。扩展通过标准输入输出发送编辑器中的源码，引擎复用 `comemo` 缓存并将最新排版文档保留在内存中。
+每个预览标签页使用一个常驻 `typreview-engine` 进程。扩展通过标准输入输出发送编辑器中的源码，引擎复用 `comemo` 缓存并将最新排版文档保留在内存中。
 
 PDF 由 `typst_pdf` 直接生成到内存字节缓冲区，再由 PDF.js 渲染为画布。点击预览时，点击坐标会补偿页面裁剪和缩放，随后通过 `typst_ide::jump_from_click` 反查源码文件、行号和 UTF-16 列号。
 

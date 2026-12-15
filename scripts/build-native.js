@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const root = path.resolve(__dirname, "..");
-const executable = process.platform === "win32" ? "typview-engine.exe" : "typview-engine";
+const executable = process.platform === "win32" ? "typreview-engine.exe" : "typreview-engine";
 const result = spawnSync("cargo", ["build", "--release", "--manifest-path", "native/Cargo.toml"], {
   cwd: root,
   stdio: "inherit",
