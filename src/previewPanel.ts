@@ -53,6 +53,12 @@ export class PreviewPanel {
     void preview?.refresh();
   }
 
+  static updateConfigurations(): void {
+    for (const preview of PreviewPanel.panels.values()) {
+      void preview.sendConfiguration();
+    }
+  }
+
   static sourceChanged(document: vscode.TextDocument): void {
     const preview = PreviewPanel.panels.get(document.uri.toString());
     if (!preview) {
@@ -169,10 +175,7 @@ export class PreviewPanel {
     switch (message.type) {
       case "ready":
         this.ready = true;
-        await this.postMessage({
-          type: "configure",
-          zoom: this.globalState.get<ZoomMode>("zoom", "fit-width"),
-        });
+        await this.sendConfiguration();
         await this.refresh();
         break;
       case "refresh":
@@ -229,6 +232,16 @@ export class PreviewPanel {
         await this.postMessage({ type: "sourceNotFound", message });
       }
     }
+  }
+
+  private sendConfiguration(): Thenable<boolean> {
+    const uri = vscode.Uri.file(this.fileName);
+    const pageCrop = vscode.workspace.getConfiguration("typview", uri).get("pageCrop", 0);
+    return this.postMessage({
+      type: "configure",
+      zoom: this.globalState.get<ZoomMode>("zoom", "fit-width"),
+      pageCrop,
+    });
   }
 
   private postMessage(message: unknown): Thenable<boolean> {

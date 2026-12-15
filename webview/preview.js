@@ -21,6 +21,7 @@ let loadingTask;
 let pageEntries = [];
 let currentPage = 0;
 let currentScale = 1;
+let pageCrop = 0;
 let renderedRevision = 0;
 let scrollFrame = 0;
 let renderTimer;
@@ -49,6 +50,29 @@ function setZoom(nextZoom, notify = true) {
     viewport.scrollTop = centerRatio * viewport.scrollHeight - viewport.clientHeight / 2;
     updateCurrentPage();
   });
+}
+
+function updateEntryCrop(entry) {
+  const cropWidth = entry.originalWidth * pageCrop / 100;
+  entry.cropX = cropWidth;
+  entry.cropY = cropWidth;
+  entry.width = Math.max(1, entry.originalWidth - cropWidth * 2);
+  entry.height = Math.max(1, entry.originalHeight - cropWidth * 2);
+}
+
+function setPageCrop(value) {
+  const numeric = Number(value);
+  const nextCrop = Number.isFinite(numeric) ? Math.max(0, Math.min(49.9, numeric)) : 0;
+  if (nextCrop === pageCrop) {
+    return;
+  }
+  pageCrop = nextCrop;
+  for (const entry of pageEntries) {
+    updateEntryCrop(entry);
+  }
+  applyZoom();
+  scheduleRender(0);
+  updateCurrentPage();
 }
 
 function calculateScale() {
@@ -89,9 +113,14 @@ async function renderPages() {
   }
   const tasks = pageEntries.map(async entry => {
     const pixelRatio = window.devicePixelRatio || 1;
-    const renderViewport = entry.page.getViewport({ scale: currentScale * pixelRatio });
-    entry.canvas.width = Math.max(1, Math.floor(renderViewport.width));
-    entry.canvas.height = Math.max(1, Math.floor(renderViewport.height));
+    const renderScale = currentScale * pixelRatio;
+    const renderViewport = entry.page.getViewport({
+      scale: renderScale,
+      offsetX: -entry.cropX * renderScale,
+      offsetY: -entry.cropY * renderScale,
+    });
+    entry.canvas.width = Math.max(1, Math.floor(entry.width * renderScale));
+    entry.canvas.height = Math.max(1, Math.floor(entry.height * renderScale));
     const context = entry.canvas.getContext("2d", { alpha: false });
     const task = entry.page.render({ canvasContext: context, viewport: renderViewport });
     entry.renderTask = task;
@@ -187,10 +216,18 @@ async function renderPdf(message) {
     canvas.title = "点击跳转到对应源码";
     canvas.setAttribute("role", "button");
     canvas.setAttribute("aria-label", `第 ${index + 1} 页，点击跳转到源码`);
+    const entry = {
+      page,
+      canvas,
+      figure,
+      originalWidth: baseViewport.width,
+      originalHeight: baseViewport.height,
+    };
+    updateEntryCrop(entry);
     canvas.addEventListener("click", event => {
       const rect = canvas.getBoundingClientRect();
-      const x = (event.clientX - rect.left) / rect.width * baseViewport.width;
-      const y = (event.clientY - rect.top) / rect.height * baseViewport.height;
+      const x = entry.cropX + (event.clientX - rect.left) / rect.width * entry.width;
+      const y = entry.cropY + (event.clientY - rect.top) / rect.height * entry.height;
       const request = {
         type: "jumpToSource",
         revision: renderedRevision,
@@ -201,7 +238,7 @@ async function renderPdf(message) {
       vscode.postMessage(request);
     });
     figure.appendChild(canvas);
-    return { page, canvas, figure, width: baseViewport.width, height: baseViewport.height };
+    return entry;
   });
 
   ++renderGeneration;
@@ -270,6 +307,7 @@ window.addEventListener("message", event => {
   const message = event.data;
   switch (message.type) {
     case "configure":
+      setPageCrop(message.pageCrop);
       setZoom(message.zoom, false);
       break;
     case "compileStarted":

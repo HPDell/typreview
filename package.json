@@ -52,6 +52,13 @@
     "configuration": {
       "title": "TypView",
       "properties": {
+        "typview.pageCrop": {
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 49.9,
+          "description": "Percentage of the page width cropped from each edge. Set to 0 to disable cropping."
+        },
         "typview.refreshBehavior": {
           "type": "string",
           "enum": [

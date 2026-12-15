@@ -33,6 +33,11 @@ export function activate(context: vscode.ExtensionContext): void {
         PreviewPanel.sourceChanged(event.document);
       }
     }),
+    vscode.workspace.onDidChangeConfiguration(event => {
+      if (event.affectsConfiguration("typview.pageCrop")) {
+        PreviewPanel.updateConfigurations();
+      }
+    }),
     vscode.workspace.onDidSaveTextDocument((document) => {
       if (isTypstDocument(document)) {
         PreviewPanel.sourceSaved(document);
