@@ -2,6 +2,7 @@ node_modules/
 dist/
 native/target/
 native/bin/
+engine/*.wasm
 *.vsix
 .probe/
 .typview-probe.typ

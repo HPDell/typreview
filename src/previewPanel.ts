@@ -1,6 +1,7 @@
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { CompilationCancelledError, TypstCompiler } from "./compiler";
+import { systemFontDirectories, typstPackageDirectory } from "./localResources";
 
 type ZoomMode = "fit-width" | "fit-height" | "20" | "50" | "100" | "150";
 type RefreshBehavior = "onEdit" | "onSave" | "never";
@@ -103,15 +104,14 @@ export class PreviewPanel {
   ) {
     this.source = document.getText();
     this.fileName = document.fileName;
-    const executable = process.platform === "win32" ? "typreview-engine.exe" : "typreview-engine";
-    const engineUri = vscode.Uri.joinPath(
-      extensionUri,
-      "native",
-      "bin",
-      `${process.platform}-${process.arch}`,
-      executable,
-    );
-    this.compiler = new TypstCompiler(engineUri.fsPath);
+    const configuredFonts = vscode.workspace.getConfiguration("typview", document.uri)
+      .get<string[]>("fontPaths", []);
+    this.compiler = new TypstCompiler({
+      runnerPath: vscode.Uri.joinPath(extensionUri, "engine", "runner.cjs").fsPath,
+      wasmPath: vscode.Uri.joinPath(extensionUri, "engine", "typreview-engine.wasm").fsPath,
+      packageRoot: typstPackageDirectory(),
+      fontDirectories: [...systemFontDirectories(), ...configuredFonts],
+    });
     PreviewPanel.panels.set(document.uri.toString(), this);
     this.panel.webview.html = this.getHtml(extensionUri);
     this.panel.webview.onDidReceiveMessage(this.onMessage, this, this.disposables);

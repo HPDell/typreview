@@ -1,7 +1,7 @@
 {
   "name": "typreview",
   "displayName": "typreview",
-  "description": "In-memory Typst PDF preview with incremental compilation, source navigation, continuous scrolling and flexible zoom controls.",
+  "description": "Portable Typst WASM preview with incremental compilation, local fonts, source navigation, continuous scrolling and flexible zoom controls.",
   "version": "0.1.0",
   "publisher": "typview",
   "private": true,
@@ -52,6 +52,15 @@
     "configuration": {
       "title": "typreview",
       "properties": {
+        "typview.fontPaths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "uniqueItems": true,
+          "description": "Additional local directories containing TTF, TTC, OTF or OTC fonts for the WASM engine."
+        },
         "typview.pageCrop": {
           "type": "number",
           "default": 0,
@@ -90,10 +99,10 @@
     }
   },
   "scripts": {
-    "build:native": "node scripts/build-native.js",
+    "build:wasm": "node scripts/build-wasm.js",
     "build:webview": "node scripts/build-webview.js",
-    "compile": "npm run build:native && npm run build:webview && tsc -p ./",
-    "watch": "npm run build:native && npm run build:webview && tsc -w -p ./",
+    "compile": "npm run build:wasm && npm run build:webview && tsc -p ./",
+    "watch": "npm run build:wasm && npm run build:webview && tsc -w -p ./",
     "package": "npm run compile && vsce package",
     "vscode:prepublish": "npm run compile"
   },

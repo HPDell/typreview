@@ -1,4 +1,6 @@
 import { spawn, ChildProcessWithoutNullStreams } from "node:child_process";
+import * as path from "node:path";
+import { FontMapping, FontResources, scanFontFiles } from "./localResources";
 
 export interface CompileRequest {
   source: string;
@@ -25,6 +27,13 @@ export type JumpTarget =
   | { kind: "url"; url: string }
   | { kind: "error"; message: string }
   | null;
+
+interface EngineOptions {
+  runnerPath: string;
+  wasmPath: string;
+  packageRoot: string;
+  fontDirectories: string[];
+}
 
 interface EngineResponse {
   id: number;
@@ -53,18 +62,32 @@ export class TypstCompiler {
   private nextId = 1;
   private inputBuffer = "";
   private stderr = "";
+  private projectRoot: string | undefined;
+  private fontMappings: FontMapping[] = [];
+  private fontResources: Promise<FontResources> | undefined;
   private readonly pending = new Map<number, PendingRequest>();
   private disposed = false;
 
-  constructor(private readonly enginePath: string) {}
+  constructor(private readonly options: EngineOptions) {}
 
   async compile(request: CompileRequest, signal: AbortSignal): Promise<CompileResult> {
-    const response = await this.request({ type: "compile", ...request }, signal);
+    this.fontResources ||= scanFontFiles(this.options.fontDirectories);
+    const resources = await this.fontResources;
+    if (signal.aborted) {
+      throw new CompilationCancelledError();
+    }
+    this.fontMappings = resources.mappings;
+    const response = await this.request({
+      type: "compile",
+      ...request,
+      fileName: `/project/${path.basename(request.fileName)}`,
+      fontFiles: resources.files,
+    }, signal, request.fileName);
     if (response.type === "compileError") {
       throw new Error(response.message || "Typst 编译失败。");
     }
     if (!response.pdf || response.duration === undefined) {
-      throw new Error("Typst 引擎返回了无效的编译结果。");
+      throw new Error("Typst WASM 引擎返回了无效的编译结果。");
     }
     return {
       pdf: response.pdf,
@@ -74,8 +97,16 @@ export class TypstCompiler {
   }
 
   async jump(request: JumpRequest): Promise<JumpTarget> {
+    if (!this.child) {
+      return null;
+    }
     const response = await this.request({ type: "jump", ...request });
-    return response.target ?? null;
+    const target = response.target;
+    if (target?.kind === "source" && this.projectRoot && target.fileName.startsWith("/project/")) {
+      const relative = target.fileName.slice("/project/".length).split("/");
+      return { ...target, fileName: path.join(this.projectRoot, ...relative) };
+    }
+    return target ?? null;
   }
 
   dispose(): void {
@@ -86,6 +117,7 @@ export class TypstCompiler {
   private request(
     message: Record<string, unknown>,
     signal?: AbortSignal,
+    hostFileName?: string,
   ): Promise<EngineResponse> {
     if (this.disposed) {
       return Promise.reject(new CompilationCancelledError());
@@ -120,7 +152,7 @@ export class TypstCompiler {
         signal.addEventListener("abort", abort, { once: true });
       }
       try {
-        const child = this.ensureChild();
+        const child = this.ensureChild(hostFileName);
         child.stdin.write(`${JSON.stringify({ ...message, id })}\n`, error => {
           if (error) {
             cleanup();
@@ -136,13 +168,26 @@ export class TypstCompiler {
     });
   }
 
-  private ensureChild(): ChildProcessWithoutNullStreams {
+  private ensureChild(hostFileName?: string): ChildProcessWithoutNullStreams {
     if (this.child && this.child.exitCode === null && !this.child.killed) {
       return this.child;
     }
+    if (!hostFileName) {
+      throw new Error("Typst WASM 引擎尚未启动。");
+    }
     this.inputBuffer = "";
     this.stderr = "";
-    const child = spawn(this.enginePath, [], { windowsHide: true });
+    this.projectRoot = path.dirname(hostFileName);
+    const child = spawn(process.execPath, [
+      this.options.runnerPath,
+      this.options.wasmPath,
+      this.projectRoot,
+      this.options.packageRoot,
+      JSON.stringify(this.fontMappings),
+    ], {
+      windowsHide: true,
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+    });
     this.child = child;
     child.stdout.on("data", (chunk: Buffer) => this.onStdout(chunk));
     child.stderr.on("data", (chunk: Buffer) => {
@@ -152,10 +197,7 @@ export class TypstCompiler {
       if (this.child !== child) {
         return;
       }
-      const message = error.code === "ENOENT"
-        ? `找不到 typreview 原生引擎：${this.enginePath}。请运行 npm run build:native。`
-        : `无法启动 Typst 引擎：${error.message}`;
-      this.stop(new Error(message));
+      this.stop(new Error(`无法启动 Typst WASM 引擎：${error.message}`));
     });
     child.once("close", code => {
       if (this.child !== child) {
@@ -163,8 +205,8 @@ export class TypstCompiler {
       }
       if (!this.disposed) {
         const message = code === 0
-          ? "Typst 引擎已退出。"
-          : this.stderr.trim() || `Typst 引擎退出，退出码：${code}。`;
+          ? "Typst WASM 引擎已退出。"
+          : this.stderr.trim() || `Typst WASM 引擎退出，退出码：${code}。`;
         this.stop(new Error(message));
       }
     });

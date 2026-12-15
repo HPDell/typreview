@@ -1,6 +1,6 @@
 # typreview
 
-typreview 是一个 VS Code 的 Typst 文档预览扩展。它通过常驻 Typst 引擎进行增量编译，将 PDF 保存在内存中，并使用 PDF.js 在编辑器标签页内显示，不会把预览 PDF 或 PNG 写入磁盘。
+typreview 是一个 VS Code 的 Typst 文档预览扩展。它通过常驻 Typst WASM 引擎进行增量编译，将 PDF 保存在内存中，并使用 PDF.js 在编辑器标签页内显示，不会把预览 PDF 或 PNG 写入磁盘。
 
 ## 主要功能
 
@@ -12,6 +12,7 @@ typreview 是一个 VS Code 的 Typst 文档预览扩展。它通过常驻 Typst
 - 支持按页面宽度的百分比裁剪上下左右边缘。
 - 编译失败时保留原预览并显示 Typst 诊断信息。
 - 未保存的文档内容也可以直接预览。
+- 自动使用本机安装的系统字体，并支持添加自定义字体目录。
 
 ## 环境要求
 
@@ -23,11 +24,12 @@ typreview 是一个 VS Code 的 Typst 文档预览扩展。它通过常驻 Typst
 从源码构建时：
 
 - Node.js 和 npm。
-- 支持 Rust 2024 edition 的 Rust 工具链。
+- 支持 Rust 2024 edition 的 Rust 工具链及 `wasm32-wasip1` 目标。
 
 ## 构建与调试
 
 ```bash
+rustup target add wasm32-wasip1
 npm install
 npm run compile
 ```
@@ -45,7 +47,7 @@ npm run package
 code --install-extension typreview-0.1.0.vsix
 ```
 
-原生引擎会输出到 `native/bin/<平台>-<架构>/`。当前生成的 VSIX 仅包含构建时目标平台的原生引擎；其他平台需要重新从源码构建。
+WASM 引擎输出到 `engine/typreview-engine.wasm`。同一个 VSIX 可用于桌面版 VS Code 支持的 Windows、macOS 和 Linux，无需按 CPU 架构分别构建原生引擎。运行时由 Node.js WASI 启动器加载。
 
 ## 配置
 
@@ -69,6 +71,16 @@ code --install-extension typreview-0.1.0.vsix
 
 单位为毫秒。
 
+### 本地字体
+
+扩展自动扫描操作系统的常见字体目录，包括当前用户安装的字体。额外字体目录可通过设置添加：
+
+```json
+"typview.fontPaths": ["/path/to/fonts"]
+```
+
+支持 TTF、TTC、OTF 和 OTC。宿主负责枚举字体文件，WASM 通过只读目录映射加载并缓存字体，不依赖 WASM 内部的系统字体 API。
+
 ### 页面裁剪
 
 ```json
@@ -79,8 +91,8 @@ code --install-extension typreview-0.1.0.vsix
 
 ## 实现概述
 
-每个预览标签页使用一个常驻 `typreview-engine` 进程。扩展通过标准输入输出发送编辑器中的源码，引擎复用 `comemo` 缓存并将最新排版文档保留在内存中。
+每个预览标签页使用一个常驻 `typreview-engine.wasm` 实例。Node.js 启动器通过 WASI 将项目目录映射为 `/project`，将本地 Typst 包目录映射为 `/packages`，并只开放明确授权的字体目录。扩展通过标准输入输出发送编辑器中的源码，引擎复用 `comemo` 缓存并将最新排版文档保留在内存中。
 
 PDF 由 `typst_pdf` 直接生成到内存字节缓冲区，再由 PDF.js 渲染为画布。点击预览时，点击坐标会补偿页面裁剪和缩放，随后通过 `typst_ide::jump_from_click` 反查源码文件、行号和 UTF-16 列号。
 
-相对引用以当前源文件所在目录为根目录。同一目录及子目录中的 `#include`、`#import` 和图片引用可以直接使用。
+相对引用以当前源文件所在目录为根目录。同一目录及子目录中的 `#include`、`#import` 和图片引用可以直接使用。Typst 包从本机 Typst 包目录加载；当前 WASM 版本不负责从网络自动下载缺失的包。

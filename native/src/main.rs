@@ -10,9 +10,12 @@ use serde_json::{Value, json};
 use typst::World;
 use typst::introspection::PagedPosition;
 use typst::layout::{Abs, Point};
+#[cfg(target_arch = "wasm32")]
+use typst_as_lib::cached_file_resolver::IntoCachedFileResolver;
 use typst_as_lib::conversions::IntoFileId;
 use typst_as_lib::diagnostic::SourceDiagnostics;
-use typst_as_lib::typst_kit_options::TypstKitFontOptions;
+#[cfg(target_arch = "wasm32")]
+use typst_as_lib::file_resolver::FileSystemResolver;
 use typst_as_lib::{TypstEngine, TypstTemplateMainFile, TypstWorld};
 use typst_ide::{IdeWorld, Jump, jump_from_click};
 use typst_layout::PagedDocument;
@@ -27,6 +30,8 @@ enum Request {
         #[serde(rename = "fileName")]
         file_name: String,
         source: String,
+        #[serde(default, rename = "fontFiles")]
+        font_files: Vec<String>,
     },
     #[serde(rename = "jump")]
     Jump {
@@ -106,7 +111,8 @@ fn main() {
                 revision,
                 file_name,
                 source,
-            }) => compile(id, revision, &file_name, &source, &mut session),
+                font_files,
+            }) => compile(id, revision, &file_name, &source, &font_files, &mut session),
             Ok(Request::Jump {
                 id,
                 revision,
@@ -125,23 +131,56 @@ fn main() {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+fn wasm_fonts(paths: &[String]) -> Vec<typst::text::Font> {
+    static FONTS: std::sync::OnceLock<Vec<typst::text::Font>> = std::sync::OnceLock::new();
+    FONTS
+        .get_or_init(|| {
+            let mut fonts = typst_kit::fonts::embedded()
+                .map(|(font, _)| font)
+                .collect::<Vec<_>>();
+            for path in paths {
+                if let Ok(data) = std::fs::read(path) {
+                    fonts.extend(typst::text::Font::iter(typst::foundations::Bytes::new(
+                        data,
+                    )));
+                }
+            }
+            fonts
+        })
+        .clone()
+}
+
 fn compile(
     id: u64,
     revision: u64,
     file_name: &str,
     source: &str,
+    font_files: &[String],
     session: &mut Option<Session>,
 ) -> Value {
     let started = Instant::now();
     let path = PathBuf::from(file_name);
     let root = path.parent().unwrap_or(Path::new(".")).to_path_buf();
-    let engine = TypstEngine::builder()
+    #[cfg(not(target_arch = "wasm32"))]
+    let builder = TypstEngine::builder()
         .main_file(("main.typ", source))
         .with_file_system_resolver(root.clone())
         .with_package_file_resolver()
-        .search_fonts_with(TypstKitFontOptions::default())
-        .comemo_evict_max_age(Some(10))
-        .build();
+        .search_fonts_with(typst_as_lib::typst_kit_options::TypstKitFontOptions::default());
+    #[cfg(target_arch = "wasm32")]
+    let builder = TypstEngine::builder()
+        .main_file(("main.typ", source))
+        .fonts(wasm_fonts(font_files));
+    #[cfg(target_arch = "wasm32")]
+    let builder = {
+        let mut resolver = FileSystemResolver::new(root.clone());
+        if let Some(package_root) = std::env::args().nth(2) {
+            resolver = resolver.local_package_root(PathBuf::from(package_root));
+        }
+        builder.add_file_resolver(resolver.into_cached())
+    };
+    let engine = builder.comemo_evict_max_age(Some(10)).build();
 
     let result = engine.with_world(|world| {
         let warned = typst::compile::<PagedDocument>(world);
