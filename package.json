@@ -21,7 +21,7 @@
         "command": "typview.openPreview",
         "title": "打开预览",
         "category": "typreview",
-        "icon": "$(open-preview)"
+        "icon": "$(book)"
       },
       {
         "command": "typview.refreshPreview",
