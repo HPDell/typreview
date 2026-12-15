@@ -4,7 +4,7 @@ TypView 是一个 VS Code 的 Typst 文档预览扩展。它调用本机 Typst C
 
 ## 功能
 
-- 输入时自动重新编译，打开预览和保存文档时也会刷新。
+- 可配置自动刷新策略：文件编辑时、文件保存时或永不；手动刷新始终可用。
 - 多页文档连续垂直滚动，可跳转到上一页或下一页。
 - 缩放模式：适配宽度、适配高度、20%、50%、100%、150%。
 - 工具栏缩放按钮、Ctrl/Cmd + 滚轮及 Ctrl/Cmd + `+` / `-` 快捷缩放。
@@ -45,8 +45,8 @@ code --install-extension typview-0.1.0.vsix
 | --- | --- | --- |
 | `typview.typstPath` | `typst` | Typst CLI 的路径，可设为绝对路径。 |
 | `typview.ppi` | `144` | PNG 渲染分辨率；更高值更清晰，也会占用更多内存。 |
-| `typview.autoPreview` | `true` | 源文档变化后是否自动编译。 |
-| `typview.debounce` | `400` | 输入停止多少毫秒后开始编译。 |
+| `typview.refreshBehavior` | `onEdit` | 自动刷新策略：`onEdit`（文件编辑时）、`onSave`（文件保存时）、`never`（永不）。 |
+| `typview.debounce` | `400` | `onEdit` 模式下，输入停止多少毫秒后开始编译。 |
 
 ## 实现说明
 

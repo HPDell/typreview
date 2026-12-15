@@ -35,7 +35,7 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.workspace.onDidSaveTextDocument((document) => {
       if (isTypstDocument(document)) {
-        PreviewPanel.refreshFor(document);
+        PreviewPanel.sourceSaved(document);
       }
     }),
   );

@@ -64,10 +64,25 @@
           "maximum": 600,
           "description": "Pixels per inch used for PNG rendering. Higher values produce sharper and larger images."
         },
-        "typview.autoPreview": {
-          "type": "boolean",
-          "default": true,
-          "description": "Recompile the preview as the source document changes."
+        "typview.refreshBehavior": {
+          "type": "string",
+          "enum": [
+            "onEdit",
+            "onSave",
+            "never"
+          ],
+          "enumItemLabels": [
+            "文件编辑时",
+            "文件保存时",
+            "永不"
+          ],
+          "enumDescriptions": [
+            "Recompile automatically after the source document is edited.",
+            "Recompile automatically only when the source document is saved.",
+            "Disable automatic recompilation; the preview can still be refreshed manually."
+          ],
+          "default": "onEdit",
+          "description": "Controls when the preview is automatically refreshed."
         },
         "typview.debounce": {
           "type": "number",

@@ -3,6 +3,7 @@ import * as vscode from "vscode";
 import { CompilationCancelledError, TypstCompiler } from "./compiler";
 
 type ZoomMode = "fit-width" | "fit-height" | "20" | "50" | "100" | "150";
+type RefreshBehavior = "onEdit" | "onSave" | "never";
 
 export class PreviewPanel {
   private static readonly panels = new Map<string, PreviewPanel>();
@@ -46,8 +47,23 @@ export class PreviewPanel {
       return;
     }
     preview.updateDocument(document);
-    if (vscode.workspace.getConfiguration("typview", document.uri).get("autoPreview", true)) {
+    const behavior = vscode.workspace.getConfiguration("typview", document.uri)
+      .get<RefreshBehavior>("refreshBehavior", "onEdit");
+    if (behavior === "onEdit") {
       preview.scheduleRefresh();
+    }
+  }
+
+  static sourceSaved(document: vscode.TextDocument): void {
+    const preview = PreviewPanel.panels.get(document.uri.toString());
+    if (!preview) {
+      return;
+    }
+    preview.updateDocument(document);
+    const behavior = vscode.workspace.getConfiguration("typview", document.uri)
+      .get<RefreshBehavior>("refreshBehavior", "onEdit");
+    if (behavior === "onSave") {
+      void preview.refresh();
     }
   }
 
@@ -85,9 +101,14 @@ export class PreviewPanel {
     if (this.refreshTimer) {
       clearTimeout(this.refreshTimer);
     }
-    const delay = vscode.workspace.getConfiguration("typview").get("debounce", 400);
+    const uri = vscode.Uri.file(this.fileName);
+    const delay = vscode.workspace.getConfiguration("typview", uri).get("debounce", 400);
     this.refreshTimer = setTimeout(() => {
-      void this.refresh();
+      const behavior = vscode.workspace.getConfiguration("typview", uri)
+        .get<RefreshBehavior>("refreshBehavior", "onEdit");
+      if (behavior === "onEdit") {
+        void this.refresh();
+      }
     }, delay);
   }
 
