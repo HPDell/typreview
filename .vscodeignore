@@ -1,8 +1,14 @@
 node_modules/**
 src/**
+webview/**
+scripts/**
 .vscode/**
 .probe/**
 .typview-probe.typ
+native/target/**
+native/src/**
+native/Cargo.toml
+native/Cargo.lock
 .gitignore
 tsconfig.json
 *.vsix

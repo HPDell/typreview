@@ -1,5 +1,7 @@
 node_modules/
 dist/
+native/target/
+native/bin/
 *.vsix
 .probe/
 .typview-probe.typ

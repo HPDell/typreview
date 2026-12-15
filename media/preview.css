@@ -125,9 +125,10 @@ select {
   box-shadow: 0 2px 12px rgb(0 0 0 / 35%);
 }
 
-.page img {
+.page canvas {
   display: block;
   max-width: none;
+  cursor: crosshair;
   user-select: none;
   -webkit-user-drag: none;
 }

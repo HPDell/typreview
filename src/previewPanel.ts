@@ -5,6 +5,15 @@ import { CompilationCancelledError, TypstCompiler } from "./compiler";
 type ZoomMode = "fit-width" | "fit-height" | "20" | "50" | "100" | "150";
 type RefreshBehavior = "onEdit" | "onSave" | "never";
 
+interface WebviewMessage {
+  type: string;
+  zoom?: ZoomMode;
+  revision?: number;
+  page?: number;
+  x?: number;
+  y?: number;
+}
+
 export class PreviewPanel {
   private static readonly panels = new Map<string, PreviewPanel>();
 
@@ -29,7 +38,10 @@ export class PreviewPanel {
       {
         enableScripts: true,
         retainContextWhenHidden: true,
-        localResourceRoots: [vscode.Uri.joinPath(extensionUri, "media")],
+        localResourceRoots: [
+          vscode.Uri.joinPath(extensionUri, "media"),
+          vscode.Uri.joinPath(extensionUri, "dist"),
+        ],
       },
     );
     new PreviewPanel(panel, document, extensionUri, globalState);
@@ -67,7 +79,7 @@ export class PreviewPanel {
     }
   }
 
-  private readonly compiler = new TypstCompiler();
+  private readonly compiler: TypstCompiler;
   private readonly disposables: vscode.Disposable[] = [];
   private source: string;
   private fileName: string;
@@ -85,6 +97,15 @@ export class PreviewPanel {
   ) {
     this.source = document.getText();
     this.fileName = document.fileName;
+    const executable = process.platform === "win32" ? "typview-engine.exe" : "typview-engine";
+    const engineUri = vscode.Uri.joinPath(
+      extensionUri,
+      "native",
+      "bin",
+      `${process.platform}-${process.arch}`,
+      executable,
+    );
+    this.compiler = new TypstCompiler(engineUri.fsPath);
     PreviewPanel.panels.set(document.uri.toString(), this);
     this.panel.webview.html = this.getHtml(extensionUri);
     this.panel.webview.onDidReceiveMessage(this.onMessage, this, this.disposables);
@@ -122,12 +143,10 @@ export class PreviewPanel {
     const controller = new AbortController();
     this.compileController = controller;
 
-    const configuration = vscode.workspace.getConfiguration("typview");
     const request = {
       source: this.source,
       fileName: this.fileName,
-      typstPath: configuration.get("typstPath", "typst"),
-      ppi: configuration.get("ppi", 144),
+      revision,
     };
 
     await this.postMessage({ type: "compileStarted" });
@@ -136,7 +155,7 @@ export class PreviewPanel {
       if (revision !== this.revision || this.disposed) {
         return;
       }
-      await this.postMessage({ type: "compiled", ...result });
+      await this.postMessage({ type: "compiled", revision, ...result });
     } catch (error) {
       if (error instanceof CompilationCancelledError || revision !== this.revision || this.disposed) {
         return;
@@ -146,7 +165,7 @@ export class PreviewPanel {
     }
   }
 
-  private async onMessage(message: { type: string; zoom?: ZoomMode }): Promise<void> {
+  private async onMessage(message: WebviewMessage): Promise<void> {
     switch (message.type) {
       case "ready":
         this.ready = true;
@@ -167,6 +186,48 @@ export class PreviewPanel {
       case "openSource":
         await vscode.window.showTextDocument(vscode.Uri.file(this.fileName), { viewColumn: vscode.ViewColumn.One });
         break;
+      case "jumpToSource":
+        if ([message.revision, message.page, message.x, message.y].every(value => typeof value === "number")) {
+          await this.jumpToSource(message.revision!, message.page!, message.x!, message.y!);
+        }
+        break;
+    }
+  }
+
+  private async jumpToSource(revision: number, page: number, x: number, y: number): Promise<void> {
+    try {
+      const target = await this.compiler.jump({ revision, page, x, y });
+      if (this.disposed || !target) {
+        if (!this.disposed) {
+          await this.postMessage({ type: "sourceNotFound" });
+        }
+        return;
+      }
+      switch (target.kind) {
+        case "source": {
+          const position = new vscode.Position(target.line, target.character);
+          await vscode.window.showTextDocument(vscode.Uri.file(target.fileName), {
+            viewColumn: vscode.ViewColumn.One,
+            preserveFocus: false,
+            selection: new vscode.Range(position, position),
+          });
+          break;
+        }
+        case "position":
+          await this.postMessage({ type: "scrollToPosition", ...target });
+          break;
+        case "url":
+          await vscode.env.openExternal(vscode.Uri.parse(target.url));
+          break;
+        case "error":
+          await this.postMessage({ type: "sourceNotFound", message: target.message });
+          break;
+      }
+    } catch (error) {
+      if (!(error instanceof CompilationCancelledError) && !this.disposed) {
+        const message = error instanceof Error ? error.message : String(error);
+        await this.postMessage({ type: "sourceNotFound", message });
+      }
     }
   }
 
@@ -178,6 +239,7 @@ export class PreviewPanel {
     this.disposed = true;
     this.revision += 1;
     this.compileController?.abort();
+    this.compiler.dispose();
     if (this.refreshTimer) {
       clearTimeout(this.refreshTimer);
     }
@@ -194,7 +256,7 @@ export class PreviewPanel {
 
   private getHtml(extensionUri: vscode.Uri): string {
     const webview = this.panel.webview;
-    const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, "media", "preview.js"));
+    const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, "dist", "webview", "preview.js"));
     const styleUri = webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, "media", "preview.css"));
     const nonce = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
 

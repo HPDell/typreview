@@ -1,7 +1,7 @@
 {
   "name": "typview",
   "displayName": "TypView",
-  "description": "In-memory Typst PNG preview with continuous scrolling and flexible zoom controls.",
+  "description": "In-memory Typst PDF preview with incremental compilation, source navigation, continuous scrolling and flexible zoom controls.",
   "version": "0.1.0",
   "publisher": "typview",
   "private": true,
@@ -52,18 +52,6 @@
     "configuration": {
       "title": "TypView",
       "properties": {
-        "typview.typstPath": {
-          "type": "string",
-          "default": "typst",
-          "description": "Path to the Typst CLI executable."
-        },
-        "typview.ppi": {
-          "type": "number",
-          "default": 144,
-          "minimum": 24,
-          "maximum": 600,
-          "description": "Pixels per inch used for PNG rendering. Higher values produce sharper and larger images."
-        },
         "typview.refreshBehavior": {
           "type": "string",
           "enum": [
@@ -95,8 +83,10 @@
     }
   },
   "scripts": {
-    "compile": "tsc -p ./",
-    "watch": "tsc -w -p ./",
+    "build:native": "node scripts/build-native.js",
+    "build:webview": "node scripts/build-webview.js",
+    "compile": "npm run build:native && npm run build:webview && tsc -p ./",
+    "watch": "npm run build:native && npm run build:webview && tsc -w -p ./",
     "package": "npm run compile && vsce package",
     "vscode:prepublish": "npm run compile"
   },
@@ -104,6 +94,10 @@
     "@types/node": "^20.17.0",
     "@types/vscode": "^1.96.0",
     "@vscode/vsce": "^3.2.1",
+    "esbuild": "^0.28.2",
     "typescript": "^5.7.2"
+  },
+  "dependencies": {
+    "pdfjs-dist": "^5.4.394"
   }
 }
