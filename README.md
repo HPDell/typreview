@@ -1,6 +1,6 @@
-# TypView
+# typreview
 
-TypView 是一个 VS Code 的 Typst 文档预览扩展。常驻 Typst 引擎将文档编译为内存中的 PDF，预览标签页使用 PDF.js 显示；不会把页面 PDF 或 PNG 写入磁盘。
+typreview 是一个 VS Code 的 Typst 文档预览扩展。常驻 Typst 引擎将文档编译为内存中的 PDF，预览标签页使用 PDF.js 显示；不会把页面 PDF 或 PNG 写入磁盘。
 
 ## 功能
 
@@ -21,7 +21,7 @@ TypView 是一个 VS Code 的 Typst 文档预览扩展。常驻 Typst 引擎将�
 - VS Code 1.96 或更高版本。
 - 使用已打包的 VSIX 时，不需要单独安装 Typst CLI。
 - 从源码构建时需要 Node.js、npm 和支持 Rust 2024 edition 的 Rust 工具链。
-- 若需要 Typst 语法高亮，可另行安装任意提供 Typst 语言支持的扩展；TypView 也能独立识别 `.typ` 文件。
+- 若需要 Typst 语法高亮，可另行安装任意提供 Typst 语言支持的扩展；typreview 也能独立识别 `.typ` 文件。
 
 ## 安装与运行
 
@@ -32,17 +32,17 @@ npm run compile
 
 `npm run compile` 会构建原生 Typst 引擎、打包 PDF.js 预览脚本并编译 TypeScript。
 
-在 VS Code 中打开本目录，按 `F5` 启动扩展开发宿主。为避免本机其他扩展干扰调试，开发宿主默认通过 `--disable-extensions` 禁用第三方扩展，只加载 TypView 和 VS Code 内置扩展。打开一个 `.typ` 文件，然后使用以下任一方式：
+在 VS Code 中打开本目录，按 `F5` 启动扩展开发宿主。为避免本机其他扩展干扰调试，开发宿主默认通过 `--disable-extensions` 禁用第三方扩展，只加载 typreview 和 VS Code 内置扩展。打开一个 `.typ` 文件，然后使用以下任一方式：
 
 - 点击编辑器右上角的预览按钮。
-- 执行命令 `TypView: 打开预览`。
-- 执行命令 `TypView: 刷新预览` 手动刷新。
+- 执行命令 `typreview: 打开预览`。
+- 执行命令 `typreview: 刷新预览` 手动刷新。
 
 也可以生成 VSIX 安装包：
 
 ```bash
 npm run package
-code --install-extension typview-0.1.0.vsix
+code --install-extension typreview-0.1.0.vsix
 ```
 
 原生引擎按平台输出到 `native/bin/<平台>-<架构>/`。在其他操作系统或 CPU 架构上构建时，需要安装对应的 Rust 编译环境。

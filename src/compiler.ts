@@ -153,7 +153,7 @@ export class TypstCompiler {
         return;
       }
       const message = error.code === "ENOENT"
-        ? `找不到 TypView 原生引擎：${this.enginePath}。请运行 npm run build:native。`
+        ? `找不到 typreview 原生引擎：${this.enginePath}。请运行 npm run build:native。`
         : `无法启动 Typst 引擎：${error.message}`;
       this.stop(new Error(message));
     });

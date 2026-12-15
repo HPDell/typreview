@@ -33,7 +33,7 @@ export class PreviewPanel {
 
     const panel = vscode.window.createWebviewPanel(
       "typview.preview",
-      `TypView：${path.basename(document.fileName)}`,
+      `typreview：${path.basename(document.fileName)}`,
       { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
       {
         enableScripts: true,
@@ -121,7 +121,7 @@ export class PreviewPanel {
   updateDocument(document: vscode.TextDocument): void {
     this.source = document.getText();
     this.fileName = document.fileName;
-    this.panel.title = `TypView：${path.basename(document.fileName)}`;
+    this.panel.title = `typreview：${path.basename(document.fileName)}`;
   }
 
   scheduleRefresh(): void {
@@ -280,7 +280,7 @@ export class PreviewPanel {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src ${webview.cspSource}; script-src 'nonce-${nonce}';">
   <link rel="stylesheet" href="${styleUri}">
-  <title>TypView</title>
+  <title>typreview</title>
 </head>
 <body>
   <header class="toolbar">

@@ -26,4 +26,4 @@ try {
 } finally {
   fs.rmSync(temporary, { force: true });
 }
-console.log(`TypView engine: ${path.relative(root, destination)}`);
+console.log(`typreview engine: ${path.relative(root, destination)}`);

@@ -1,6 +1,6 @@
 {
-  "name": "typview",
-  "displayName": "TypView",
+  "name": "typreview",
+  "displayName": "typreview",
   "description": "In-memory Typst PDF preview with incremental compilation, source navigation, continuous scrolling and flexible zoom controls.",
   "version": "0.1.0",
   "publisher": "typview",
@@ -20,13 +20,13 @@
       {
         "command": "typview.openPreview",
         "title": "打开预览",
-        "category": "TypView",
+        "category": "typreview",
         "icon": "$(open-preview)"
       },
       {
         "command": "typview.refreshPreview",
         "title": "刷新预览",
-        "category": "TypView",
+        "category": "typreview",
         "icon": "$(refresh)"
       }
     ],
@@ -50,7 +50,7 @@
       ]
     },
     "configuration": {
-      "title": "TypView",
+      "title": "typreview",
       "properties": {
         "typview.pageCrop": {
           "type": "number",
