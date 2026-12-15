@@ -1,0 +1,183 @@
+:root {
+  color-scheme: light dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  color: var(--vscode-foreground);
+  background: var(--vscode-editor-background);
+  font-family: var(--vscode-font-family);
+  font-size: 13px;
+}
+
+button,
+select {
+  color: var(--vscode-foreground);
+  background: var(--vscode-button-secondaryBackground);
+  border: 1px solid var(--vscode-button-border, transparent);
+  border-radius: 4px;
+  font: inherit;
+}
+
+button:hover,
+select:hover {
+  background: var(--vscode-button-secondaryHoverBackground);
+}
+
+button:focus-visible,
+select:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 1px;
+}
+
+.toolbar {
+  z-index: 2;
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 46px;
+  padding: 7px 12px;
+  background: var(--vscode-editorWidget-background);
+  border-bottom: 1px solid var(--vscode-editorWidget-border, var(--vscode-panel-border));
+}
+
+.toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.icon-button {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.text-button {
+  height: 28px;
+  padding: 0 10px;
+  cursor: pointer;
+}
+
+select {
+  height: 28px;
+  min-width: 104px;
+  padding: 0 6px;
+  cursor: pointer;
+}
+
+.page-indicator {
+  min-width: 52px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+#status {
+  max-width: 220px;
+  overflow: hidden;
+  color: var(--vscode-descriptionForeground);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#viewport {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 24px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  outline: none;
+}
+
+#pages {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24px;
+  width: max-content;
+  min-width: 100%;
+}
+
+.page {
+  flex: none;
+  margin: 0;
+  line-height: 0;
+  background: white;
+  box-shadow: 0 2px 12px rgb(0 0 0 / 35%);
+}
+
+.page img {
+  display: block;
+  max-width: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+#empty-state {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  color: var(--vscode-descriptionForeground);
+  transform: translate(-50%, -50%);
+}
+
+#error {
+  position: sticky;
+  z-index: 1;
+  bottom: 0;
+  width: min(900px, calc(100vw - 64px));
+  margin: 24px auto 0;
+  padding: 14px 16px;
+  color: var(--vscode-errorForeground);
+  background: var(--vscode-inputValidation-errorBackground);
+  border: 1px solid var(--vscode-inputValidation-errorBorder);
+  border-radius: 5px;
+  line-height: 1.4;
+}
+
+#error pre {
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+  color: inherit;
+  font-family: var(--vscode-editor-font-family);
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+@media (max-width: 620px) {
+  .toolbar {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  #status {
+    margin-right: auto;
+  }
+}

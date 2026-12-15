@@ -1,0 +1,94 @@
+{
+  "name": "typview",
+  "displayName": "TypView",
+  "description": "In-memory Typst PNG preview with continuous scrolling and flexible zoom controls.",
+  "version": "0.1.0",
+  "publisher": "typview",
+  "private": true,
+  "engines": {
+    "vscode": "^1.96.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onLanguage:typst"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "typview.openPreview",
+        "title": "打开预览",
+        "category": "TypView",
+        "icon": "$(open-preview)"
+      },
+      {
+        "command": "typview.refreshPreview",
+        "title": "刷新预览",
+        "category": "TypView",
+        "icon": "$(refresh)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "typview.openPreview",
+          "when": "editorLangId == typst || resourceExtname == .typ",
+          "group": "navigation"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "typview.openPreview",
+          "when": "editorLangId == typst || resourceExtname == .typ"
+        },
+        {
+          "command": "typview.refreshPreview",
+          "when": "editorLangId == typst || resourceExtname == .typ"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "TypView",
+      "properties": {
+        "typview.typstPath": {
+          "type": "string",
+          "default": "typst",
+          "description": "Path to the Typst CLI executable."
+        },
+        "typview.ppi": {
+          "type": "number",
+          "default": 144,
+          "minimum": 24,
+          "maximum": 600,
+          "description": "Pixels per inch used for PNG rendering. Higher values produce sharper and larger images."
+        },
+        "typview.autoPreview": {
+          "type": "boolean",
+          "default": true,
+          "description": "Recompile the preview as the source document changes."
+        },
+        "typview.debounce": {
+          "type": "number",
+          "default": 400,
+          "minimum": 100,
+          "maximum": 5000,
+          "description": "Delay in milliseconds before recompiling after a source change."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -w -p ./",
+    "package": "npm run compile && vsce package",
+    "vscode:prepublish": "npm run compile"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.0",
+    "@types/vscode": "^1.96.0",
+    "@vscode/vsce": "^3.2.1",
+    "typescript": "^5.7.2"
+  }
+}

@@ -1,0 +1,226 @@
+import * as path from "node:path";
+import * as vscode from "vscode";
+import { CompilationCancelledError, TypstCompiler } from "./compiler";
+
+type ZoomMode = "fit-width" | "fit-height" | "20" | "50" | "100" | "150";
+
+export class PreviewPanel {
+  private static readonly panels = new Map<string, PreviewPanel>();
+
+  static createOrShow(
+    document: vscode.TextDocument,
+    extensionUri: vscode.Uri,
+    globalState: vscode.Memento,
+  ): void {
+    const key = document.uri.toString();
+    const existing = PreviewPanel.panels.get(key);
+    if (existing) {
+      existing.panel.reveal(vscode.ViewColumn.Beside, true);
+      existing.updateDocument(document);
+      void existing.refresh();
+      return;
+    }
+
+    const panel = vscode.window.createWebviewPanel(
+      "typview.preview",
+      `TypView：${path.basename(document.fileName)}`,
+      { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
+      {
+        enableScripts: true,
+        retainContextWhenHidden: true,
+        localResourceRoots: [vscode.Uri.joinPath(extensionUri, "media")],
+      },
+    );
+    new PreviewPanel(panel, document, extensionUri, globalState);
+  }
+
+  static refreshFor(document: vscode.TextDocument): void {
+    const preview = PreviewPanel.panels.get(document.uri.toString());
+    preview?.updateDocument(document);
+    void preview?.refresh();
+  }
+
+  static sourceChanged(document: vscode.TextDocument): void {
+    const preview = PreviewPanel.panels.get(document.uri.toString());
+    if (!preview) {
+      return;
+    }
+    preview.updateDocument(document);
+    if (vscode.workspace.getConfiguration("typview", document.uri).get("autoPreview", true)) {
+      preview.scheduleRefresh();
+    }
+  }
+
+  private readonly compiler = new TypstCompiler();
+  private readonly disposables: vscode.Disposable[] = [];
+  private source: string;
+  private fileName: string;
+  private refreshTimer: NodeJS.Timeout | undefined;
+  private compileController: AbortController | undefined;
+  private revision = 0;
+  private ready = false;
+  private disposed = false;
+
+  private constructor(
+    private readonly panel: vscode.WebviewPanel,
+    document: vscode.TextDocument,
+    extensionUri: vscode.Uri,
+    private readonly globalState: vscode.Memento,
+  ) {
+    this.source = document.getText();
+    this.fileName = document.fileName;
+    PreviewPanel.panels.set(document.uri.toString(), this);
+    this.panel.webview.html = this.getHtml(extensionUri);
+    this.panel.webview.onDidReceiveMessage(this.onMessage, this, this.disposables);
+    this.panel.onDidDispose(this.dispose, this, this.disposables);
+  }
+
+  updateDocument(document: vscode.TextDocument): void {
+    this.source = document.getText();
+    this.fileName = document.fileName;
+    this.panel.title = `TypView：${path.basename(document.fileName)}`;
+  }
+
+  scheduleRefresh(): void {
+    if (this.refreshTimer) {
+      clearTimeout(this.refreshTimer);
+    }
+    const delay = vscode.workspace.getConfiguration("typview").get("debounce", 400);
+    this.refreshTimer = setTimeout(() => {
+      void this.refresh();
+    }, delay);
+  }
+
+  async refresh(): Promise<void> {
+    if (!this.ready || this.disposed) {
+      return;
+    }
+    this.revision += 1;
+    const revision = this.revision;
+    this.compileController?.abort();
+    const controller = new AbortController();
+    this.compileController = controller;
+
+    const configuration = vscode.workspace.getConfiguration("typview");
+    const request = {
+      source: this.source,
+      fileName: this.fileName,
+      typstPath: configuration.get("typstPath", "typst"),
+      ppi: configuration.get("ppi", 144),
+    };
+
+    await this.postMessage({ type: "compileStarted" });
+    try {
+      const result = await this.compiler.compile(request, controller.signal);
+      if (revision !== this.revision || this.disposed) {
+        return;
+      }
+      await this.postMessage({ type: "compiled", ...result });
+    } catch (error) {
+      if (error instanceof CompilationCancelledError || revision !== this.revision || this.disposed) {
+        return;
+      }
+      const message = error instanceof Error ? error.message : String(error);
+      await this.postMessage({ type: "compileError", message });
+    }
+  }
+
+  private async onMessage(message: { type: string; zoom?: ZoomMode }): Promise<void> {
+    switch (message.type) {
+      case "ready":
+        this.ready = true;
+        await this.postMessage({
+          type: "configure",
+          zoom: this.globalState.get<ZoomMode>("zoom", "fit-width"),
+        });
+        await this.refresh();
+        break;
+      case "refresh":
+        await this.refresh();
+        break;
+      case "zoomChanged":
+        if (message.zoom) {
+          await this.globalState.update("zoom", message.zoom);
+        }
+        break;
+      case "openSource":
+        await vscode.window.showTextDocument(vscode.Uri.file(this.fileName), { viewColumn: vscode.ViewColumn.One });
+        break;
+    }
+  }
+
+  private postMessage(message: unknown): Thenable<boolean> {
+    return this.panel.webview.postMessage(message);
+  }
+
+  private dispose(): void {
+    this.disposed = true;
+    this.revision += 1;
+    this.compileController?.abort();
+    if (this.refreshTimer) {
+      clearTimeout(this.refreshTimer);
+    }
+    for (const [key, value] of PreviewPanel.panels) {
+      if (value === this) {
+        PreviewPanel.panels.delete(key);
+        break;
+      }
+    }
+    while (this.disposables.length > 0) {
+      this.disposables.pop()?.dispose();
+    }
+  }
+
+  private getHtml(extensionUri: vscode.Uri): string {
+    const webview = this.panel.webview;
+    const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, "media", "preview.js"));
+    const styleUri = webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, "media", "preview.css"));
+    const nonce = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+
+    return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src ${webview.cspSource}; script-src 'nonce-${nonce}';">
+  <link rel="stylesheet" href="${styleUri}">
+  <title>TypView</title>
+</head>
+<body>
+  <header class="toolbar">
+    <div class="toolbar-group navigation">
+      <button id="previous" class="icon-button" title="上一页" aria-label="上一页">↑</button>
+      <span id="page-indicator" class="page-indicator">– / –</span>
+      <button id="next" class="icon-button" title="下一页" aria-label="下一页">↓</button>
+    </div>
+    <div class="toolbar-group zoom-controls">
+      <button id="zoom-out" class="icon-button" title="缩小" aria-label="缩小">−</button>
+      <select id="zoom" aria-label="缩放模式">
+        <option value="fit-width">适配宽度</option>
+        <option value="fit-height">适配高度</option>
+        <option value="20">20%</option>
+        <option value="50">50%</option>
+        <option value="100">100%</option>
+        <option value="150">150%</option>
+      </select>
+      <button id="zoom-in" class="icon-button" title="放大" aria-label="放大">+</button>
+    </div>
+    <div class="toolbar-group actions">
+      <span id="status" role="status">等待编译</span>
+      <button id="refresh" class="text-button" title="重新编译">刷新</button>
+      <button id="open-source" class="text-button" title="打开源文件">源码</button>
+    </div>
+  </header>
+  <main id="viewport" tabindex="0">
+    <div id="empty-state">正在准备预览…</div>
+    <div id="pages" aria-label="文档页面"></div>
+    <section id="error" hidden aria-live="polite">
+      <strong>编译失败</strong>
+      <pre id="error-message"></pre>
+    </section>
+  </main>
+  <script nonce="${nonce}" src="${scriptUri}"></script>
+</body>
+</html>`;
+  }
+}

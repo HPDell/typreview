@@ -1,0 +1,8 @@
+node_modules/**
+src/**
+.vscode/**
+.probe/**
+.typview-probe.typ
+.gitignore
+tsconfig.json
+*.vsix
