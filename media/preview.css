@@ -128,7 +128,6 @@ select {
 .page canvas {
   display: block;
   max-width: none;
-  cursor: crosshair;
   user-select: none;
   -webkit-user-drag: none;
 }
