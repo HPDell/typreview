@@ -1,7 +1,7 @@
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { CompilationCancelledError, TypstCompiler } from "./compiler";
-import { systemFontDirectories, typstPackageDirectory } from "./localResources";
+import { systemFontDirectories, typstPackageCacheDirectory, typstPackageDirectory } from "./localResources";
 
 type ZoomMode = "fit-width" | "fit-height" | "20" | "50" | "100" | "150";
 type RefreshBehavior = "onEdit" | "onSave" | "never";
@@ -91,7 +91,7 @@ export class PreviewPanel {
   private source: string;
   private fileName: string;
   private refreshTimer: NodeJS.Timeout | undefined;
-  private compileController: AbortController | undefined;
+  private compiling = false;
   private revision = 0;
   private ready = false;
   private disposed = false;
@@ -110,6 +110,7 @@ export class PreviewPanel {
       runnerPath: vscode.Uri.joinPath(extensionUri, "engine", "runner.cjs").fsPath,
       wasmPath: vscode.Uri.joinPath(extensionUri, "engine", "typreview-engine.wasm").fsPath,
       packageRoot: typstPackageDirectory(),
+      packageCacheRoot: typstPackageCacheDirectory(),
       fontDirectories: [...systemFontDirectories(), ...configuredFonts],
     });
     PreviewPanel.panels.set(document.uri.toString(), this);
@@ -144,30 +145,50 @@ export class PreviewPanel {
       return;
     }
     this.revision += 1;
-    const revision = this.revision;
-    this.compileController?.abort();
-    const controller = new AbortController();
-    this.compileController = controller;
+    await this.compileLatest();
+  }
 
-    const request = {
-      source: this.source,
-      fileName: this.fileName,
-      revision,
-    };
-
-    await this.postMessage({ type: "compileStarted" });
+  private async compileLatest(): Promise<void> {
+    if (this.compiling || this.disposed) {
+      return;
+    }
+    this.compiling = true;
+    let startedRevision = 0;
     try {
-      const result = await this.compiler.compile(request, controller.signal);
-      if (revision !== this.revision || this.disposed) {
-        return;
+      while (!this.disposed) {
+        startedRevision = this.revision;
+        const request = {
+          source: this.source,
+          fileName: this.fileName,
+          revision: startedRevision,
+        };
+
+        await this.postMessage({ type: "compileStarted" });
+        try {
+          const result = await this.compiler.compile(request);
+          if (startedRevision !== this.revision || this.disposed) {
+            continue;
+          }
+          await this.postMessage({ type: "compiled", revision: startedRevision, ...result });
+        } catch (error) {
+          if (this.disposed || error instanceof CompilationCancelledError) {
+            return;
+          }
+          if (startedRevision !== this.revision) {
+            continue;
+          }
+          const message = error instanceof Error ? error.message : String(error);
+          await this.postMessage({ type: "compileError", message });
+        }
+        if (startedRevision === this.revision) {
+          break;
+        }
       }
-      await this.postMessage({ type: "compiled", revision, ...result });
-    } catch (error) {
-      if (error instanceof CompilationCancelledError || revision !== this.revision || this.disposed) {
-        return;
+    } finally {
+      this.compiling = false;
+      if (!this.disposed && startedRevision !== this.revision) {
+        void this.compileLatest();
       }
-      const message = error instanceof Error ? error.message : String(error);
-      await this.postMessage({ type: "compileError", message });
     }
   }
 
@@ -251,7 +272,6 @@ export class PreviewPanel {
   private dispose(): void {
     this.disposed = true;
     this.revision += 1;
-    this.compileController?.abort();
     this.compiler.dispose();
     if (this.refreshTimer) {
       clearTimeout(this.refreshTimer);

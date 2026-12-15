@@ -53,6 +53,18 @@ export function typstPackageDirectory(): string {
   return path.join(dataHome, "typst", "packages");
 }
 
+export function typstPackageCacheDirectory(): string {
+  const home = os.homedir();
+  if (process.platform === "win32") {
+    return path.join(process.env.LOCALAPPDATA || path.join(home, "AppData", "Local"), "typst", "packages");
+  }
+  if (process.platform === "darwin") {
+    return path.join(home, "Library", "Caches", "typst", "packages");
+  }
+  const cacheHome = process.env.XDG_CACHE_HOME || path.join(home, ".cache");
+  return path.join(cacheHome, "typst", "packages");
+}
+
 export function scanFontFiles(directories: string[]): Promise<FontResources> {
   const key = JSON.stringify(directories);
   let result = cache.get(key);

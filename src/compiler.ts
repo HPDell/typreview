@@ -8,10 +8,20 @@ export interface CompileRequest {
   revision: number;
 }
 
+export interface CompileTimings {
+  engine: number;
+  source: number;
+  compile: number;
+  pdf: number;
+  ipc: number;
+  encode: number;
+}
+
 export interface CompileResult {
   pdf: string;
   warnings: string[];
   duration: number;
+  timings: CompileTimings;
 }
 
 export interface JumpRequest {
@@ -32,15 +42,18 @@ interface EngineOptions {
   runnerPath: string;
   wasmPath: string;
   packageRoot: string;
+  packageCacheRoot: string;
   fontDirectories: string[];
 }
 
 interface EngineResponse {
   id: number;
   type: string;
-  pdf?: string;
+  pdf?: Buffer;
+  pdfLength?: number;
   warnings?: string[];
   duration?: number;
+  timings?: Partial<CompileTimings>;
   message?: string;
   target?: JumpTarget;
 }
@@ -60,7 +73,8 @@ export class CompilationCancelledError extends Error {
 export class TypstCompiler {
   private child: ChildProcessWithoutNullStreams | undefined;
   private nextId = 1;
-  private inputBuffer = "";
+  private inputBuffer: Buffer = Buffer.alloc(0);
+  private binaryResponse: { response: EngineResponse; length: number } | undefined;
   private stderr = "";
   private projectRoot: string | undefined;
   private fontMappings: FontMapping[] = [];
@@ -70,29 +84,39 @@ export class TypstCompiler {
 
   constructor(private readonly options: EngineOptions) {}
 
-  async compile(request: CompileRequest, signal: AbortSignal): Promise<CompileResult> {
+  async compile(request: CompileRequest): Promise<CompileResult> {
     this.fontResources ||= scanFontFiles(this.options.fontDirectories);
     const resources = await this.fontResources;
-    if (signal.aborted) {
-      throw new CompilationCancelledError();
-    }
     this.fontMappings = resources.mappings;
+    const started = performance.now();
     const response = await this.request({
       type: "compile",
       ...request,
       fileName: `/project/${path.basename(request.fileName)}`,
       fontFiles: resources.files,
-    }, signal, request.fileName);
+    }, request.fileName);
+    const roundTrip = performance.now() - started;
     if (response.type === "compileError") {
       throw new Error(response.message || "Typst 编译失败。");
     }
-    if (!response.pdf || response.duration === undefined) {
+    if (!Buffer.isBuffer(response.pdf) || response.duration === undefined) {
       throw new Error("Typst WASM 引擎返回了无效的编译结果。");
     }
+    const encodeStarted = performance.now();
+    const pdf = response.pdf.toString("base64");
+    const encode = performance.now() - encodeStarted;
     return {
-      pdf: response.pdf,
+      pdf,
       warnings: response.warnings || [],
       duration: response.duration,
+      timings: {
+        engine: response.timings?.engine || 0,
+        source: response.timings?.source || 0,
+        compile: response.timings?.compile || 0,
+        pdf: response.timings?.pdf || 0,
+        ipc: Math.max(0, roundTrip - response.duration),
+        encode,
+      },
     };
   }
 
@@ -116,52 +140,23 @@ export class TypstCompiler {
 
   private request(
     message: Record<string, unknown>,
-    signal?: AbortSignal,
     hostFileName?: string,
   ): Promise<EngineResponse> {
     if (this.disposed) {
       return Promise.reject(new CompilationCancelledError());
     }
-    if (signal?.aborted) {
-      return Promise.reject(new CompilationCancelledError());
-    }
     const id = this.nextId++;
     return new Promise<EngineResponse>((resolve, reject) => {
-      const cleanup = () => {
-        if (signal) {
-          signal.removeEventListener("abort", abort);
-        }
-      };
-      const abort = () => {
-        cleanup();
-        this.pending.delete(id);
-        this.stop(new CompilationCancelledError());
-        reject(new CompilationCancelledError());
-      };
-      this.pending.set(id, {
-        resolve: response => {
-          cleanup();
-          resolve(response);
-        },
-        reject: error => {
-          cleanup();
-          reject(error);
-        },
-      });
-      if (signal) {
-        signal.addEventListener("abort", abort, { once: true });
-      }
+      this.pending.set(id, { resolve, reject });
       try {
         const child = this.ensureChild(hostFileName);
         child.stdin.write(`${JSON.stringify({ ...message, id })}\n`, error => {
           if (error) {
-            cleanup();
             this.pending.delete(id);
             reject(error);
           }
         });
       } catch (error) {
-        cleanup();
         this.pending.delete(id);
         reject(error instanceof Error ? error : new Error(String(error)));
       }
@@ -175,7 +170,8 @@ export class TypstCompiler {
     if (!hostFileName) {
       throw new Error("Typst WASM 引擎尚未启动。");
     }
-    this.inputBuffer = "";
+    this.inputBuffer = Buffer.alloc(0);
+    this.binaryResponse = undefined;
     this.stderr = "";
     this.projectRoot = path.dirname(hostFileName);
     const child = spawn(process.execPath, [
@@ -183,6 +179,7 @@ export class TypstCompiler {
       this.options.wasmPath,
       this.projectRoot,
       this.options.packageRoot,
+      this.options.packageCacheRoot,
       JSON.stringify(this.fontMappings),
     ], {
       windowsHide: true,
@@ -214,27 +211,48 @@ export class TypstCompiler {
   }
 
   private onStdout(chunk: Buffer): void {
-    this.inputBuffer += chunk.toString("utf8");
+    this.inputBuffer = this.inputBuffer.length === 0
+      ? chunk
+      : Buffer.concat([this.inputBuffer, chunk]);
     while (true) {
+      if (this.binaryResponse) {
+        const { response, length } = this.binaryResponse;
+        if (this.inputBuffer.length < length) {
+          return;
+        }
+        response.pdf = this.inputBuffer.subarray(0, length);
+        this.inputBuffer = this.inputBuffer.subarray(length);
+        this.binaryResponse = undefined;
+        this.resolveResponse(response);
+        continue;
+      }
       const newline = this.inputBuffer.indexOf("\n");
       if (newline < 0) {
-        break;
+        return;
       }
-      const line = this.inputBuffer.slice(0, newline);
-      this.inputBuffer = this.inputBuffer.slice(newline + 1);
+      const line = this.inputBuffer.subarray(0, newline).toString("utf8");
+      this.inputBuffer = this.inputBuffer.subarray(newline + 1);
       if (!line.trim()) {
         continue;
       }
       try {
         const response = JSON.parse(line) as EngineResponse;
-        const pending = this.pending.get(response.id);
-        if (pending) {
-          this.pending.delete(response.id);
-          pending.resolve(response);
+        if (response.type === "compiled" && Number.isSafeInteger(response.pdfLength) && response.pdfLength! >= 0) {
+          this.binaryResponse = { response, length: response.pdfLength! };
+        } else {
+          this.resolveResponse(response);
         }
       } catch {
         continue;
       }
+    }
+  }
+
+  private resolveResponse(response: EngineResponse): void {
+    const pending = this.pending.get(response.id);
+    if (pending) {
+      this.pending.delete(response.id);
+      pending.resolve(response);
     }
   }
 

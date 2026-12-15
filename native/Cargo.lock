@@ -2446,7 +2446,6 @@ checksum = "6af6ae20167a9ece4bcb41af5b80f8a1f1df981f6391189ce00fd257af04126a"
 name = "typreview-engine"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
  "comemo",
  "serde",
  "serde_json",

@@ -91,8 +91,10 @@ WASM 引擎输出到 `engine/typreview-engine.wasm`。同一个 VSIX 可用于�
 
 ## 实现概述
 
-每个预览标签页使用一个常驻 `typreview-engine.wasm` 实例。Node.js 启动器通过 WASI 将项目目录映射为 `/project`，将本地 Typst 包目录映射为 `/packages`，并只开放明确授权的字体目录。扩展通过标准输入输出发送编辑器中的源码，引擎复用 `comemo` 缓存并将最新排版文档保留在内存中。
+每个预览标签页使用一个常驻 `typreview-engine.wasm` 实例。Node.js 启动器通过 WASI 将项目目录映射为 `/project`，将本地 Typst 包目录映射为 `/packages`，并只开放明确授权的字体目录。扩展通过标准输入输出发送编辑器中的源码；引擎只初始化一次，后续使用 `Source::replace()` 增量更新主文件并复用 `comemo` 缓存。项目中的其他文件仍从磁盘解析，因此外部依赖修改不会被套用旧缓存。
 
-PDF 由 `typst_pdf` 直接生成到内存字节缓冲区，再由 PDF.js 渲染为画布。点击预览时，点击坐标会补偿页面裁剪和缩放，随后通过 `typst_ide::jump_from_click` 反查源码文件、行号和 UTF-16 列号。
+连续编辑采用最新版本优先的串行队列：正在进行的编译不会被强制终止，过期结果会被丢弃，中间修改会合并为一次最新编译，避免反复重启 WASM 和重新加载字体。WASM 与 Node.js 之间通过长度前缀的 PDF 二进制帧传输结果，不需要把 PDF 文本嵌入 JSON。
 
-相对引用以当前源文件所在目录为根目录。同一目录及子目录中的 `#include`、`#import` 和图片引用可以直接使用。Typst 包从本机 Typst 包目录加载；当前 WASM 版本不负责从网络自动下载缺失的包。
+PDF 由 `typst_pdf` 直接生成到内存字节缓冲区，再由 PDF.js 渲染为画布。首页优先显示，其余页面只在该页接近滚动视口时加载和绘制。状态栏显示引擎及 PDF 加载耗时，悬停可查看初始化、源码更新、排版、PDF 导出和通信等分项。点击预览时，点击坐标会补偿页面裁剪和缩放，随后通过 `typst_ide::jump_from_click` 反查源码文件、行号和 UTF-16 列号。
+
+相对引用以当前源文件所在目录为根目录。同一目录及子目录中的 `#include`、`#import` 和图片引用可以直接使用。Typst 包会从本机本地包目录和下载缓存目录加载；Windows 对应 `%APPDATA%/typst/packages` 与 `%LOCALAPPDATA%/typst/packages`。当前 WASM 版本不负责从网络自动下载缺失的包。
