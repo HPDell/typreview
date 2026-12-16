@@ -1,15 +1,29 @@
 import { spawn, ChildProcessWithoutNullStreams } from "node:child_process";
+import * as path from "node:path";
+import * as vscode from "vscode";
+import { FontMapping, FontResources, scanFontFiles } from "./localResources";
 
 export interface CompileRequest {
   source: string;
   fileName: string;
   revision: number;
+  cacheMaxAge: number;
+}
+
+export interface CompileTimings {
+  engine: number;
+  source: number;
+  compile: number;
+  pdf: number;
+  ipc: number;
+  encode: number;
 }
 
 export interface CompileResult {
   pdf: string;
   warnings: string[];
   duration: number;
+  timings: CompileTimings;
 }
 
 export interface JumpRequest {
@@ -17,6 +31,7 @@ export interface JumpRequest {
   page: number;
   x: number;
   y: number;
+  language: string;
 }
 
 export type JumpTarget =
@@ -26,12 +41,22 @@ export type JumpTarget =
   | { kind: "error"; message: string }
   | null;
 
+interface EngineOptions {
+  runnerPath: string;
+  wasmPath: string;
+  packageRoot: string;
+  packageCacheRoot: string;
+  fontDirectories: string[];
+}
+
 interface EngineResponse {
   id: number;
   type: string;
-  pdf?: string;
+  pdf?: Buffer;
+  pdfLength?: number;
   warnings?: string[];
   duration?: number;
+  timings?: Partial<CompileTimings>;
   message?: string;
   target?: JumpTarget;
 }
@@ -43,7 +68,7 @@ interface PendingRequest {
 
 export class CompilationCancelledError extends Error {
   constructor() {
-    super("Typst compilation was cancelled.");
+    super(vscode.l10n.t("Typst compilation was cancelled."));
     this.name = "CompilationCancelledError";
   }
 }
@@ -51,31 +76,64 @@ export class CompilationCancelledError extends Error {
 export class TypstCompiler {
   private child: ChildProcessWithoutNullStreams | undefined;
   private nextId = 1;
-  private inputBuffer = "";
+  private inputBuffer: Buffer = Buffer.alloc(0);
+  private binaryResponse: { response: EngineResponse; length: number } | undefined;
   private stderr = "";
+  private projectRoot: string | undefined;
+  private fontMappings: FontMapping[] = [];
+  private fontResources: Promise<FontResources> | undefined;
   private readonly pending = new Map<number, PendingRequest>();
   private disposed = false;
 
-  constructor(private readonly enginePath: string) {}
+  constructor(private readonly options: EngineOptions) {}
 
-  async compile(request: CompileRequest, signal: AbortSignal): Promise<CompileResult> {
-    const response = await this.request({ type: "compile", ...request }, signal);
+  async compile(request: CompileRequest): Promise<CompileResult> {
+    this.fontResources ||= scanFontFiles(this.options.fontDirectories);
+    const resources = await this.fontResources;
+    this.fontMappings = resources.mappings;
+    const started = performance.now();
+    const response = await this.request({
+      type: "compile",
+      ...request,
+      fileName: `/project/${path.basename(request.fileName)}`,
+      fontFiles: resources.files,
+    }, request.fileName);
+    const roundTrip = performance.now() - started;
     if (response.type === "compileError") {
-      throw new Error(response.message || "Typst 编译失败。");
+      throw new Error(response.message || vscode.l10n.t("Typst compilation failed."));
     }
-    if (!response.pdf || response.duration === undefined) {
-      throw new Error("Typst 引擎返回了无效的编译结果。");
+    if (!Buffer.isBuffer(response.pdf) || response.duration === undefined) {
+      throw new Error(vscode.l10n.t("The Typst WASM engine returned an invalid compilation result."));
     }
+    const encodeStarted = performance.now();
+    const pdf = response.pdf.toString("base64");
+    const encode = performance.now() - encodeStarted;
     return {
-      pdf: response.pdf,
+      pdf,
       warnings: response.warnings || [],
       duration: response.duration,
+      timings: {
+        engine: response.timings?.engine || 0,
+        source: response.timings?.source || 0,
+        compile: response.timings?.compile || 0,
+        pdf: response.timings?.pdf || 0,
+        ipc: Math.max(0, roundTrip - response.duration),
+        encode,
+      },
     };
   }
 
   async jump(request: JumpRequest): Promise<JumpTarget> {
+    if (!this.child) {
+      return null;
+    }
     const response = await this.request({ type: "jump", ...request });
-    return response.target ?? null;
+    const target = response.target;
+    if (target?.kind === "source" && this.projectRoot && target.fileName.startsWith("/project/")) {
+      const relative = target.fileName.slice("/project/".length).split("/");
+      return { ...target, fileName: path.join(this.projectRoot, ...relative) };
+    }
+    return target ?? null;
   }
 
   dispose(): void {
@@ -85,64 +143,51 @@ export class TypstCompiler {
 
   private request(
     message: Record<string, unknown>,
-    signal?: AbortSignal,
+    hostFileName?: string,
   ): Promise<EngineResponse> {
     if (this.disposed) {
       return Promise.reject(new CompilationCancelledError());
     }
-    if (signal?.aborted) {
-      return Promise.reject(new CompilationCancelledError());
-    }
     const id = this.nextId++;
     return new Promise<EngineResponse>((resolve, reject) => {
-      const cleanup = () => {
-        if (signal) {
-          signal.removeEventListener("abort", abort);
-        }
-      };
-      const abort = () => {
-        cleanup();
-        this.pending.delete(id);
-        this.stop(new CompilationCancelledError());
-        reject(new CompilationCancelledError());
-      };
-      this.pending.set(id, {
-        resolve: response => {
-          cleanup();
-          resolve(response);
-        },
-        reject: error => {
-          cleanup();
-          reject(error);
-        },
-      });
-      if (signal) {
-        signal.addEventListener("abort", abort, { once: true });
-      }
+      this.pending.set(id, { resolve, reject });
       try {
-        const child = this.ensureChild();
+        const child = this.ensureChild(hostFileName);
         child.stdin.write(`${JSON.stringify({ ...message, id })}\n`, error => {
           if (error) {
-            cleanup();
             this.pending.delete(id);
             reject(error);
           }
         });
       } catch (error) {
-        cleanup();
         this.pending.delete(id);
         reject(error instanceof Error ? error : new Error(String(error)));
       }
     });
   }
 
-  private ensureChild(): ChildProcessWithoutNullStreams {
+  private ensureChild(hostFileName?: string): ChildProcessWithoutNullStreams {
     if (this.child && this.child.exitCode === null && !this.child.killed) {
       return this.child;
     }
-    this.inputBuffer = "";
+    if (!hostFileName) {
+      throw new Error(vscode.l10n.t("The Typst WASM engine has not started."));
+    }
+    this.inputBuffer = Buffer.alloc(0);
+    this.binaryResponse = undefined;
     this.stderr = "";
-    const child = spawn(this.enginePath, [], { windowsHide: true });
+    this.projectRoot = path.dirname(hostFileName);
+    const child = spawn(process.execPath, [
+      this.options.runnerPath,
+      this.options.wasmPath,
+      this.projectRoot,
+      this.options.packageRoot,
+      this.options.packageCacheRoot,
+      JSON.stringify(this.fontMappings),
+    ], {
+      windowsHide: true,
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+    });
     this.child = child;
     child.stdout.on("data", (chunk: Buffer) => this.onStdout(chunk));
     child.stderr.on("data", (chunk: Buffer) => {
@@ -152,10 +197,7 @@ export class TypstCompiler {
       if (this.child !== child) {
         return;
       }
-      const message = error.code === "ENOENT"
-        ? `找不到 typreview 原生引擎：${this.enginePath}。请运行 npm run build:native。`
-        : `无法启动 Typst 引擎：${error.message}`;
-      this.stop(new Error(message));
+      this.stop(new Error(vscode.l10n.t("Failed to start Typst WASM engine: {0}", error.message)));
     });
     child.once("close", code => {
       if (this.child !== child) {
@@ -163,8 +205,8 @@ export class TypstCompiler {
       }
       if (!this.disposed) {
         const message = code === 0
-          ? "Typst 引擎已退出。"
-          : this.stderr.trim() || `Typst 引擎退出，退出码：${code}。`;
+          ? vscode.l10n.t("The Typst WASM engine exited.")
+          : this.stderr.trim() || vscode.l10n.t("The Typst WASM engine exited with code {0}.", code ?? "unknown");
         this.stop(new Error(message));
       }
     });
@@ -172,27 +214,48 @@ export class TypstCompiler {
   }
 
   private onStdout(chunk: Buffer): void {
-    this.inputBuffer += chunk.toString("utf8");
+    this.inputBuffer = this.inputBuffer.length === 0
+      ? chunk
+      : Buffer.concat([this.inputBuffer, chunk]);
     while (true) {
+      if (this.binaryResponse) {
+        const { response, length } = this.binaryResponse;
+        if (this.inputBuffer.length < length) {
+          return;
+        }
+        response.pdf = this.inputBuffer.subarray(0, length);
+        this.inputBuffer = this.inputBuffer.subarray(length);
+        this.binaryResponse = undefined;
+        this.resolveResponse(response);
+        continue;
+      }
       const newline = this.inputBuffer.indexOf("\n");
       if (newline < 0) {
-        break;
+        return;
       }
-      const line = this.inputBuffer.slice(0, newline);
-      this.inputBuffer = this.inputBuffer.slice(newline + 1);
+      const line = this.inputBuffer.subarray(0, newline).toString("utf8");
+      this.inputBuffer = this.inputBuffer.subarray(newline + 1);
       if (!line.trim()) {
         continue;
       }
       try {
         const response = JSON.parse(line) as EngineResponse;
-        const pending = this.pending.get(response.id);
-        if (pending) {
-          this.pending.delete(response.id);
-          pending.resolve(response);
+        if (response.type === "compiled" && Number.isSafeInteger(response.pdfLength) && response.pdfLength! >= 0) {
+          this.binaryResponse = { response, length: response.pdfLength! };
+        } else {
+          this.resolveResponse(response);
         }
       } catch {
         continue;
       }
+    }
+  }
+
+  private resolveResponse(response: EngineResponse): void {
+    const pending = this.pending.get(response.id);
+    if (pending) {
+      this.pending.delete(response.id);
+      pending.resolve(response);
     }
   }
 

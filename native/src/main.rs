@@ -1,19 +1,26 @@
+use std::borrow::Cow;
 use std::io::{self, BufRead, Write};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use typst::World;
+use typst::diag::{FileError, FileResult};
+use typst::foundations::Bytes;
 use typst::introspection::PagedPosition;
 use typst::layout::{Abs, Point};
+use typst::syntax::{FileId, Source};
+#[cfg(target_arch = "wasm32")]
+use typst_as_lib::cached_file_resolver::IntoCachedFileResolver;
 use typst_as_lib::conversions::IntoFileId;
 use typst_as_lib::diagnostic::SourceDiagnostics;
-use typst_as_lib::typst_kit_options::TypstKitFontOptions;
-use typst_as_lib::{TypstEngine, TypstTemplateMainFile, TypstWorld};
+use typst_as_lib::file_resolver::FileResolver;
+#[cfg(target_arch = "wasm32")]
+use typst_as_lib::file_resolver::FileSystemResolver;
+use typst_as_lib::{TypstEngine, TypstTemplateCollection, TypstWorld};
 use typst_ide::{IdeWorld, Jump, jump_from_click};
 use typst_layout::PagedDocument;
 
@@ -27,6 +34,10 @@ enum Request {
         #[serde(rename = "fileName")]
         file_name: String,
         source: String,
+        #[serde(default, rename = "fontFiles")]
+        font_files: Vec<String>,
+        #[serde(rename = "cacheMaxAge")]
+        cache_max_age: usize,
     },
     #[serde(rename = "jump")]
     Jump {
@@ -35,15 +46,43 @@ enum Request {
         page: usize,
         x: f64,
         y: f64,
+        #[serde(default)]
+        language: String,
     },
 }
 
+const MAIN_FILE: &str = "main.typ";
+
+#[derive(Clone)]
+struct MainSourceResolver {
+    source: Arc<Mutex<Source>>,
+}
+
+impl FileResolver for MainSourceResolver {
+    fn resolve_binary(&self, _id: FileId) -> FileResult<Cow<'_, Bytes>> {
+        Err(FileError::NotFound(PathBuf::new()))
+    }
+
+    fn resolve_source(&self, id: FileId) -> FileResult<Cow<'_, Source>> {
+        let source = self
+            .source
+            .lock()
+            .map_err(|_| FileError::Other(Some("Main source lock is poisoned".into())))?;
+        if id == source.id() {
+            return Ok(Cow::Owned(source.clone()));
+        }
+        Err(FileError::NotFound(PathBuf::new()))
+    }
+}
+
 struct Session {
-    engine: TypstEngine<TypstTemplateMainFile>,
-    document: PagedDocument,
+    engine: TypstEngine<TypstTemplateCollection>,
+    document: Option<PagedDocument>,
+    main_source: Arc<Mutex<Source>>,
     file_name: PathBuf,
     root: PathBuf,
     revision: u64,
+    cache_max_age: usize,
 }
 
 struct ClickWorld<'a, 'b>(&'a TypstWorld<'b>);
@@ -100,28 +139,117 @@ fn main() {
         if line.trim().is_empty() {
             continue;
         }
-        let response = match serde_json::from_str::<Request>(&line) {
+        let (mut response, pdf) = match serde_json::from_str::<Request>(&line) {
             Ok(Request::Compile {
                 id,
                 revision,
                 file_name,
                 source,
-            }) => compile(id, revision, &file_name, &source, &mut session),
+                font_files,
+                cache_max_age,
+            }) => compile(
+                id,
+                revision,
+                &file_name,
+                &source,
+                &font_files,
+                cache_max_age,
+                &mut session,
+            ),
             Ok(Request::Jump {
                 id,
                 revision,
                 page,
                 x,
                 y,
-            }) => jump(id, revision, page, x, y, session.as_ref()),
-            Err(error) => json!({"type": "protocolError", "message": error.to_string()}),
+                language,
+            }) => (
+                jump(id, revision, page, x, y, &language, session.as_ref()),
+                None,
+            ),
+            Err(error) => (
+                json!({"type": "protocolError", "message": error.to_string()}),
+                None,
+            ),
         };
-        if writeln!(stdout, "{response}")
-            .and_then(|_| stdout.flush())
-            .is_err()
-        {
+        let write_result = if let Some(pdf) = pdf {
+            response["pdfLength"] = json!(pdf.len());
+            writeln!(stdout, "{response}")
+                .and_then(|_| stdout.write_all(&pdf))
+                .and_then(|_| stdout.flush())
+        } else {
+            writeln!(stdout, "{response}").and_then(|_| stdout.flush())
+        };
+        if write_result.is_err() {
             break;
         }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn wasm_fonts(paths: &[String]) -> Vec<typst::text::Font> {
+    static FONTS: std::sync::OnceLock<Vec<typst::text::Font>> = std::sync::OnceLock::new();
+    FONTS
+        .get_or_init(|| {
+            let mut fonts = typst_kit::fonts::embedded()
+                .map(|(font, _)| font)
+                .collect::<Vec<_>>();
+            for path in paths {
+                if let Ok(data) = std::fs::read(path) {
+                    fonts.extend(typst::text::Font::iter(typst::foundations::Bytes::new(
+                        data,
+                    )));
+                }
+            }
+            fonts
+        })
+        .clone()
+}
+
+fn create_session(
+    file_name: &Path,
+    root: PathBuf,
+    source: &str,
+    font_files: &[String],
+    cache_max_age: usize,
+) -> Session {
+    let main_source = Arc::new(Mutex::new(Source::new(
+        MAIN_FILE.into_file_id(),
+        source.to_owned(),
+    )));
+    let main_resolver = MainSourceResolver {
+        source: main_source.clone(),
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let builder = TypstEngine::builder()
+        .add_file_resolver(main_resolver)
+        .with_file_system_resolver(root.clone())
+        .with_package_file_resolver()
+        .search_fonts_with(typst_as_lib::typst_kit_options::TypstKitFontOptions::default());
+    #[cfg(target_arch = "wasm32")]
+    let builder = TypstEngine::builder()
+        .add_file_resolver(main_resolver)
+        .fonts(wasm_fonts(font_files));
+    #[cfg(target_arch = "wasm32")]
+    let builder = {
+        let project_resolver = FileSystemResolver::new(root.clone());
+        let resolver =
+            FileSystemResolver::new(root.clone()).local_package_root(PathBuf::from("/packages"));
+        let cache_resolver = FileSystemResolver::new(root.clone())
+            .local_package_root(PathBuf::from("/package-cache"));
+        builder
+            .add_file_resolver(project_resolver)
+            .add_file_resolver(resolver.into_cached())
+            .add_file_resolver(cache_resolver.into_cached())
+    };
+    Session {
+        engine: builder.comemo_evict_max_age(Some(cache_max_age)).build(),
+        document: None,
+        main_source,
+        file_name: file_name.to_path_buf(),
+        root,
+        revision: 0,
+        cache_max_age,
     }
 }
 
@@ -130,80 +258,153 @@ fn compile(
     revision: u64,
     file_name: &str,
     source: &str,
+    font_files: &[String],
+    cache_max_age: usize,
     session: &mut Option<Session>,
-) -> Value {
+) -> (Value, Option<Vec<u8>>) {
     let started = Instant::now();
     let path = PathBuf::from(file_name);
     let root = path.parent().unwrap_or(Path::new(".")).to_path_buf();
-    let engine = TypstEngine::builder()
-        .main_file(("main.typ", source))
-        .with_file_system_resolver(root.clone())
-        .with_package_file_resolver()
-        .search_fonts_with(TypstKitFontOptions::default())
-        .comemo_evict_max_age(Some(10))
-        .build();
+    let rebuild = match session.as_ref() {
+        Some(session) => {
+            session.file_name != path
+                || session.root != root
+                || session.cache_max_age != cache_max_age
+        }
+        None => true,
+    };
+    let engine_started = Instant::now();
+    if rebuild {
+        *session = Some(create_session(
+            &path,
+            root,
+            source,
+            font_files,
+            cache_max_age,
+        ));
+    }
+    let engine_duration = if rebuild {
+        engine_started.elapsed().as_millis()
+    } else {
+        0
+    };
+    let session = session.as_mut().expect("session was initialized");
 
-    let result = engine.with_world(|world| {
+    let source_started = Instant::now();
+    match session.main_source.lock() {
+        Ok(mut main_source) => {
+            main_source.replace(source);
+        }
+        Err(_) => {
+            return (
+                json!({"id": id, "type": "compileError", "message": "Main source lock is poisoned"}),
+                None,
+            );
+        }
+    }
+    let source_duration = source_started.elapsed().as_millis();
+
+    let result = session.engine.with_world(MAIN_FILE, |world| {
+        let compile_started = Instant::now();
         let warned = typst::compile::<PagedDocument>(world);
+        let compile_duration = compile_started.elapsed().as_millis();
         let warnings = warned
             .warnings
             .iter()
             .map(|warning| warning.message.to_string())
             .collect::<Vec<_>>();
         match warned.output {
-            Ok(document) => match typst_pdf::pdf(&document, &Default::default()) {
-                Ok(pdf) => Ok((document, pdf, warnings)),
-                Err(error) => Err(SourceDiagnostics::new(world, error).to_string()),
-            },
+            Ok(document) => {
+                let pdf_started = Instant::now();
+                match typst_pdf::pdf(&document, &Default::default()) {
+                    Ok(pdf) => Ok((
+                        document,
+                        pdf,
+                        warnings,
+                        compile_duration,
+                        pdf_started.elapsed().as_millis(),
+                    )),
+                    Err(error) => Err(SourceDiagnostics::new(world, error).to_string()),
+                }
+            }
             Err(errors) => Err(SourceDiagnostics::new(world, errors).to_string()),
         }
     });
 
     match result {
-        Ok(Ok((document, pdf, warnings))) => {
-            *session = Some(Session {
-                engine,
-                document,
-                file_name: path,
-                root,
-                revision,
-            });
-            json!({
+        Ok(Ok((document, pdf, warnings, compile_duration, pdf_duration))) => {
+            session.document = Some(document);
+            session.revision = revision;
+            let response = json!({
                 "id": id,
                 "type": "compiled",
-                "pdf": BASE64.encode(pdf),
                 "warnings": warnings,
                 "duration": started.elapsed().as_millis(),
-            })
+                "timings": {
+                    "engine": engine_duration,
+                    "source": source_duration,
+                    "compile": compile_duration,
+                    "pdf": pdf_duration,
+                },
+            });
+            (response, Some(pdf))
         }
-        Ok(Err(message)) => json!({"id": id, "type": "compileError", "message": message}),
-        Err(error) => json!({"id": id, "type": "compileError", "message": error.to_string()}),
+        Ok(Err(message)) => (
+            json!({"id": id, "type": "compileError", "message": message}),
+            None,
+        ),
+        Err(error) => (
+            json!({"id": id, "type": "compileError", "message": error.to_string()}),
+            None,
+        ),
     }
 }
 
-fn jump(id: u64, revision: u64, page: usize, x: f64, y: f64, session: Option<&Session>) -> Value {
+fn jump(
+    id: u64,
+    revision: u64,
+    page: usize,
+    x: f64,
+    y: f64,
+    language: &str,
+    session: Option<&Session>,
+) -> Value {
     let Some(session) = session else {
         return json!({"id": id, "type": "jump", "target": Value::Null});
     };
     if session.revision != revision {
+        let message = if language.to_lowercase().starts_with("zh") {
+            format!(
+                "预览版本不一致：点击版本 {revision}，引擎版本 {}",
+                session.revision
+            )
+        } else {
+            format!(
+                "Preview version mismatch: clicked revision {revision}, engine revision {}",
+                session.revision
+            )
+        };
         return json!({
             "id": id,
             "type": "jump",
             "target": {
                 "kind": "error",
-                "message": format!("预览版本不一致：点击版本 {revision}，引擎版本 {}", session.revision),
+                "message": message,
             },
         });
     }
     let Some(page) = NonZeroUsize::new(page) else {
         return json!({"id": id, "type": "jump", "target": Value::Null});
     };
+    let Some(document) = session.document.as_ref() else {
+        return json!({"id": id, "type": "jump", "target": Value::Null});
+    };
     let position = PagedPosition {
         page,
         point: Point::new(Abs::pt(x), Abs::pt(y)),
     };
-    let result = session.engine.with_world(|world| {
-        let Some(result) = jump_from_click(&ClickWorld(world), &session.document, &position) else {
+    let result = session.engine.with_world(MAIN_FILE, |world| {
+        let Some(result) = jump_from_click(&ClickWorld(world), document, &position) else {
             return Ok::<Value, String>(Value::Null);
         };
         match result {
@@ -217,14 +418,20 @@ fn jump(id: u64, revision: u64, page: usize, x: f64, y: f64, session: Option<&Se
                         .realize(&session.root)
                         .map_err(|error| error.to_string())?
                 };
-                let line = source
-                    .lines()
-                    .byte_to_line(offset)
-                    .ok_or_else(|| "无法解析源码行号".to_string())?;
-                let line_start = source
-                    .lines()
-                    .line_to_byte(line)
-                    .ok_or_else(|| "无法解析源码行起点".to_string())?;
+                let line = source.lines().byte_to_line(offset).ok_or_else(|| {
+                    if language.to_lowercase().starts_with("zh") {
+                        "无法解析源码行号".to_string()
+                    } else {
+                        "Unable to resolve the source line number".to_string()
+                    }
+                })?;
+                let line_start = source.lines().line_to_byte(line).ok_or_else(|| {
+                    if language.to_lowercase().starts_with("zh") {
+                        "无法解析源码行起点".to_string()
+                    } else {
+                        "Unable to resolve the source line start".to_string()
+                    }
+                })?;
                 let character = source.text()[line_start..offset].encode_utf16().count();
                 Ok(json!({
                     "kind": "source",

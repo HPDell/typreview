@@ -1,6 +1,8 @@
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { CompilationCancelledError, TypstCompiler } from "./compiler";
+import { previewStrings } from "./localization";
+import { systemFontDirectories, typstPackageCacheDirectory, typstPackageDirectory } from "./localResources";
 
 type ZoomMode = "fit-width" | "fit-height" | "20" | "50" | "100" | "150";
 type RefreshBehavior = "onEdit" | "onSave" | "never";
@@ -33,7 +35,7 @@ export class PreviewPanel {
 
     const panel = vscode.window.createWebviewPanel(
       "typview.preview",
-      `typreview：${path.basename(document.fileName)}`,
+      vscode.l10n.t("typreview: {0}", path.basename(document.fileName)),
       { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
       {
         enableScripts: true,
@@ -53,9 +55,12 @@ export class PreviewPanel {
     void preview?.refresh();
   }
 
-  static updateConfigurations(): void {
+  static updateConfigurations(recompile = false): void {
     for (const preview of PreviewPanel.panels.values()) {
       void preview.sendConfiguration();
+      if (recompile) {
+        void preview.refresh();
+      }
     }
   }
 
@@ -90,7 +95,7 @@ export class PreviewPanel {
   private source: string;
   private fileName: string;
   private refreshTimer: NodeJS.Timeout | undefined;
-  private compileController: AbortController | undefined;
+  private compiling = false;
   private revision = 0;
   private ready = false;
   private disposed = false;
@@ -103,15 +108,15 @@ export class PreviewPanel {
   ) {
     this.source = document.getText();
     this.fileName = document.fileName;
-    const executable = process.platform === "win32" ? "typreview-engine.exe" : "typreview-engine";
-    const engineUri = vscode.Uri.joinPath(
-      extensionUri,
-      "native",
-      "bin",
-      `${process.platform}-${process.arch}`,
-      executable,
-    );
-    this.compiler = new TypstCompiler(engineUri.fsPath);
+    const configuredFonts = vscode.workspace.getConfiguration("typview", document.uri)
+      .get<string[]>("fontPaths", []);
+    this.compiler = new TypstCompiler({
+      runnerPath: vscode.Uri.joinPath(extensionUri, "engine", "runner.cjs").fsPath,
+      wasmPath: vscode.Uri.joinPath(extensionUri, "engine", "typreview-engine.wasm").fsPath,
+      packageRoot: typstPackageDirectory(),
+      packageCacheRoot: typstPackageCacheDirectory(),
+      fontDirectories: [...systemFontDirectories(), ...configuredFonts],
+    });
     PreviewPanel.panels.set(document.uri.toString(), this);
     this.panel.webview.html = this.getHtml(extensionUri);
     this.panel.webview.onDidReceiveMessage(this.onMessage, this, this.disposables);
@@ -121,7 +126,7 @@ export class PreviewPanel {
   updateDocument(document: vscode.TextDocument): void {
     this.source = document.getText();
     this.fileName = document.fileName;
-    this.panel.title = `typreview：${path.basename(document.fileName)}`;
+    this.panel.title = vscode.l10n.t("typreview: {0}", path.basename(document.fileName));
   }
 
   scheduleRefresh(): void {
@@ -144,30 +149,52 @@ export class PreviewPanel {
       return;
     }
     this.revision += 1;
-    const revision = this.revision;
-    this.compileController?.abort();
-    const controller = new AbortController();
-    this.compileController = controller;
+    await this.compileLatest();
+  }
 
-    const request = {
-      source: this.source,
-      fileName: this.fileName,
-      revision,
-    };
-
-    await this.postMessage({ type: "compileStarted" });
+  private async compileLatest(): Promise<void> {
+    if (this.compiling || this.disposed) {
+      return;
+    }
+    this.compiling = true;
+    let startedRevision = 0;
     try {
-      const result = await this.compiler.compile(request, controller.signal);
-      if (revision !== this.revision || this.disposed) {
-        return;
+      while (!this.disposed) {
+        startedRevision = this.revision;
+        const configuration = vscode.workspace.getConfiguration("typview", vscode.Uri.file(this.fileName));
+        const request = {
+          source: this.source,
+          fileName: this.fileName,
+          revision: startedRevision,
+          cacheMaxAge: configuration.get("engineCacheMaxAge", 10),
+        };
+
+        await this.postMessage({ type: "compileStarted" });
+        try {
+          const result = await this.compiler.compile(request);
+          if (startedRevision !== this.revision || this.disposed) {
+            continue;
+          }
+          await this.postMessage({ type: "compiled", revision: startedRevision, ...result });
+        } catch (error) {
+          if (this.disposed || error instanceof CompilationCancelledError) {
+            return;
+          }
+          if (startedRevision !== this.revision) {
+            continue;
+          }
+          const message = error instanceof Error ? error.message : String(error);
+          await this.postMessage({ type: "compileError", message });
+        }
+        if (startedRevision === this.revision) {
+          break;
+        }
       }
-      await this.postMessage({ type: "compiled", revision, ...result });
-    } catch (error) {
-      if (error instanceof CompilationCancelledError || revision !== this.revision || this.disposed) {
-        return;
+    } finally {
+      this.compiling = false;
+      if (!this.disposed && startedRevision !== this.revision) {
+        void this.compileLatest();
       }
-      const message = error instanceof Error ? error.message : String(error);
-      await this.postMessage({ type: "compileError", message });
     }
   }
 
@@ -199,7 +226,7 @@ export class PreviewPanel {
 
   private async jumpToSource(revision: number, page: number, x: number, y: number): Promise<void> {
     try {
-      const target = await this.compiler.jump({ revision, page, x, y });
+      const target = await this.compiler.jump({ revision, page, x, y, language: vscode.env.language });
       if (this.disposed || !target) {
         if (!this.disposed) {
           await this.postMessage({ type: "sourceNotFound" });
@@ -236,11 +263,16 @@ export class PreviewPanel {
 
   private sendConfiguration(): Thenable<boolean> {
     const uri = vscode.Uri.file(this.fileName);
-    const pageCrop = vscode.workspace.getConfiguration("typview", uri).get("pageCrop", 0);
+    const configuration = vscode.workspace.getConfiguration("typview", uri);
     return this.postMessage({
       type: "configure",
       zoom: this.globalState.get<ZoomMode>("zoom", "fit-width"),
-      pageCrop,
+      pageCrop: configuration.get("pageCrop", 0),
+      renderOverscan: configuration.get("renderOverscan", 400),
+      renderDelay: configuration.get("renderDelay", 100),
+      scrollRenderDelay: configuration.get("scrollRenderDelay", 30),
+      disableFontFace: configuration.get("disableFontFace", true),
+      strings: previewStrings(),
     });
   }
 
@@ -251,7 +283,6 @@ export class PreviewPanel {
   private dispose(): void {
     this.disposed = true;
     this.revision += 1;
-    this.compileController?.abort();
     this.compiler.dispose();
     if (this.refreshTimer) {
       clearTimeout(this.refreshTimer);
@@ -272,9 +303,10 @@ export class PreviewPanel {
     const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, "dist", "webview", "preview.js"));
     const styleUri = webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, "media", "preview.css"));
     const nonce = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+    const strings = previewStrings();
 
     return `<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="${vscode.env.language}">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -285,33 +317,33 @@ export class PreviewPanel {
 <body>
   <header class="toolbar">
     <div class="toolbar-group navigation">
-      <button id="previous" class="icon-button" title="上一页" aria-label="上一页">↑</button>
+      <button id="previous" class="icon-button" title="${strings.previousPage}" aria-label="${strings.previousPage}">↑</button>
       <span id="page-indicator" class="page-indicator">– / –</span>
-      <button id="next" class="icon-button" title="下一页" aria-label="下一页">↓</button>
+      <button id="next" class="icon-button" title="${strings.nextPage}" aria-label="${strings.nextPage}">↓</button>
     </div>
     <div class="toolbar-group zoom-controls">
-      <button id="zoom-out" class="icon-button" title="缩小" aria-label="缩小">−</button>
-      <select id="zoom" aria-label="缩放模式">
-        <option value="fit-width">适配宽度</option>
-        <option value="fit-height">适配高度</option>
+      <button id="zoom-out" class="icon-button" title="${strings.zoomOut}" aria-label="${strings.zoomOut}">−</button>
+      <select id="zoom" aria-label="${strings.zoomMode}">
+        <option value="fit-width">${strings.fitWidth}</option>
+        <option value="fit-height">${strings.fitHeight}</option>
         <option value="20">20%</option>
         <option value="50">50%</option>
         <option value="100">100%</option>
         <option value="150">150%</option>
       </select>
-      <button id="zoom-in" class="icon-button" title="放大" aria-label="放大">+</button>
+      <button id="zoom-in" class="icon-button" title="${strings.zoomIn}" aria-label="${strings.zoomIn}">+</button>
     </div>
     <div class="toolbar-group actions">
-      <span id="status" role="status">等待编译</span>
-      <button id="refresh" class="text-button" title="重新编译">刷新</button>
-      <button id="open-source" class="text-button" title="打开源文件">源码</button>
+      <span id="status" role="status">${strings.waitingForCompilation}</span>
+      <button id="refresh" class="text-button" title="${strings.recompile}">${strings.refresh}</button>
+      <button id="open-source" class="text-button" title="${strings.openSource}">${strings.source}</button>
     </div>
   </header>
   <main id="viewport" tabindex="0">
-    <div id="empty-state">正在准备预览…</div>
-    <div id="pages" aria-label="文档页面"></div>
+    <div id="empty-state">${strings.preparingPreview}</div>
+    <div id="pages" aria-label="${strings.documentPages}"></div>
     <section id="error" hidden aria-live="polite">
-      <strong>编译失败</strong>
+      <strong>${strings.compilationFailed}</strong>
       <pre id="error-message"></pre>
     </section>
   </main>

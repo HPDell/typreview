@@ -1,0 +1,23 @@
+{
+  "displayName": "typreview",
+  "description": "Portable Typst WASM preview with incremental compilation, local fonts, source navigation, continuous scrolling and flexible zoom controls.",
+  "category": "typreview",
+  "command.openPreview.title": "Open Preview",
+  "command.refreshPreview.title": "Refresh Preview",
+  "configuration.title": "typreview",
+  "configuration.fontPaths.description": "Additional local directories containing TTF, TTC, OTF or OTC fonts for the WASM engine.",
+  "configuration.pageCrop.description": "Percentage of the page width cropped from each edge. Set to 0 to disable cropping.",
+  "configuration.refreshBehavior.onEdit.label": "When editing files",
+  "configuration.refreshBehavior.onSave.label": "When saving files",
+  "configuration.refreshBehavior.never.label": "Never",
+  "configuration.refreshBehavior.onEdit.description": "Recompile automatically after the source document is edited.",
+  "configuration.refreshBehavior.onSave.description": "Recompile automatically only when the source document is saved.",
+  "configuration.refreshBehavior.never.description": "Disable automatic recompilation; the preview can still be refreshed manually.",
+  "configuration.refreshBehavior.description": "Controls when the preview is automatically refreshed.",
+  "configuration.debounce.description": "Delay in milliseconds before recompiling after a source change.",
+  "configuration.engineCacheMaxAge.description": "Maximum age of retained Typst comemo cache entries. Set to 0 to clear compilation caches after every refresh.",
+  "configuration.renderOverscan.description": "Minimum distance in pixels beyond the viewport where PDF pages are rendered. The current viewport height is always included.",
+  "configuration.renderDelay.description": "Delay in milliseconds before rerendering pages after zoom or viewport changes.",
+  "configuration.scrollRenderDelay.description": "Delay in milliseconds before rendering newly visible pages after scrolling.",
+  "configuration.disableFontFace.description": "Draw PDF embedded font glyphs directly instead of using the browser FontFace API. Disable this if PDF font rendering is incompatible with your document."
+}

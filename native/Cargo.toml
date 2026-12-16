@@ -4,15 +4,20 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-base64 = "0.22"
 comemo = "0.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 typst = "0.15.1"
-typst-as-lib = { version = "0.18", features = ["packages", "ureq", "typst-kit-fonts", "typst-kit-embed-fonts"] }
+typst-as-lib = { version = "0.18", features = ["typst-kit-fonts", "typst-kit-embed-fonts"] }
 typst-ide = "0.15.1"
 typst-layout = "0.15.1"
 typst-pdf = "0.15.1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+typst-as-lib = { version = "0.18", features = ["packages", "ureq"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+typst-kit = { version = "0.15.1", default-features = false, features = ["embedded-fonts"] }
 
 [profile.release]
 lto = "thin"

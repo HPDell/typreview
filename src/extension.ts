@@ -15,7 +15,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("typview.openPreview", () => {
       const document = activeTypstDocument();
       if (!document) {
-        void vscode.window.showInformationMessage("请先打开一个 Typst（.typ）文档。");
+        void vscode.window.showInformationMessage(vscode.l10n.t("Open a Typst (.typ) document first."));
         return;
       }
       PreviewPanel.createOrShow(document, context.extensionUri, context.globalState);
@@ -23,7 +23,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("typview.refreshPreview", () => {
       const document = activeTypstDocument();
       if (!document) {
-        void vscode.window.showInformationMessage("请先打开一个 Typst（.typ）文档。");
+        void vscode.window.showInformationMessage(vscode.l10n.t("Open a Typst (.typ) document first."));
         return;
       }
       PreviewPanel.refreshFor(document);
@@ -34,8 +34,18 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     }),
     vscode.workspace.onDidChangeConfiguration(event => {
-      if (event.affectsConfiguration("typview.pageCrop")) {
-        PreviewPanel.updateConfigurations();
+      const affectsPreview = [
+        "typview.pageCrop",
+        "typview.renderOverscan",
+        "typview.renderDelay",
+        "typview.scrollRenderDelay",
+        "typview.disableFontFace",
+        "typview.engineCacheMaxAge",
+      ].some(configuration => event.affectsConfiguration(configuration));
+      if (affectsPreview) {
+        const recompile = event.affectsConfiguration("typview.disableFontFace")
+          || event.affectsConfiguration("typview.engineCacheMaxAge");
+        PreviewPanel.updateConfigurations(recompile);
       }
     }),
     vscode.workspace.onDidSaveTextDocument((document) => {
