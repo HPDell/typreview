@@ -1,7 +1,7 @@
 {
   "name": "typreview",
-  "displayName": "typreview",
-  "description": "Portable Typst WASM preview with incremental compilation, local fonts, source navigation, continuous scrolling and flexible zoom controls.",
+  "displayName": "%displayName%",
+  "description": "%description%",
   "version": "0.1.0",
   "publisher": "typview",
   "private": true,
@@ -15,18 +15,19 @@
     "onLanguage:typst"
   ],
   "main": "./dist/extension.js",
+  "l10n": "./l10n",
   "contributes": {
     "commands": [
       {
         "command": "typview.openPreview",
-        "title": "打开预览",
-        "category": "typreview",
+        "title": "%command.openPreview.title%",
+        "category": "%category%",
         "icon": "$(book)"
       },
       {
         "command": "typview.refreshPreview",
-        "title": "刷新预览",
-        "category": "typreview",
+        "title": "%command.refreshPreview.title%",
+        "category": "%category%",
         "icon": "$(refresh)"
       }
     ],
@@ -50,7 +51,7 @@
       ]
     },
     "configuration": {
-      "title": "typreview",
+      "title": "%configuration.title%",
       "properties": {
         "typview.fontPaths": {
           "type": "array",
@@ -59,14 +60,14 @@
           },
           "default": [],
           "uniqueItems": true,
-          "description": "Additional local directories containing TTF, TTC, OTF or OTC fonts for the WASM engine."
+          "description": "%configuration.fontPaths.description%"
         },
         "typview.pageCrop": {
           "type": "number",
           "default": 0,
           "minimum": 0,
           "maximum": 49.9,
-          "description": "Percentage of the page width cropped from each edge. Set to 0 to disable cropping."
+          "description": "%configuration.pageCrop.description%"
         },
         "typview.refreshBehavior": {
           "type": "string",
@@ -76,24 +77,57 @@
             "never"
           ],
           "enumItemLabels": [
-            "文件编辑时",
-            "文件保存时",
-            "永不"
+            "%configuration.refreshBehavior.onEdit.label%",
+            "%configuration.refreshBehavior.onSave.label%",
+            "%configuration.refreshBehavior.never.label%"
           ],
           "enumDescriptions": [
-            "Recompile automatically after the source document is edited.",
-            "Recompile automatically only when the source document is saved.",
-            "Disable automatic recompilation; the preview can still be refreshed manually."
+            "%configuration.refreshBehavior.onEdit.description%",
+            "%configuration.refreshBehavior.onSave.description%",
+            "%configuration.refreshBehavior.never.description%"
           ],
           "default": "onEdit",
-          "description": "Controls when the preview is automatically refreshed."
+          "description": "%configuration.refreshBehavior.description%"
         },
         "typview.debounce": {
           "type": "number",
           "default": 400,
           "minimum": 100,
           "maximum": 5000,
-          "description": "Delay in milliseconds before recompiling after a source change."
+          "description": "%configuration.debounce.description%"
+        },
+        "typview.engineCacheMaxAge": {
+          "type": "integer",
+          "default": 10,
+          "minimum": 0,
+          "maximum": 100,
+          "description": "%configuration.engineCacheMaxAge.description%"
+        },
+        "typview.renderOverscan": {
+          "type": "number",
+          "default": 400,
+          "minimum": 0,
+          "maximum": 10000,
+          "description": "%configuration.renderOverscan.description%"
+        },
+        "typview.renderDelay": {
+          "type": "number",
+          "default": 100,
+          "minimum": 0,
+          "maximum": 1000,
+          "description": "%configuration.renderDelay.description%"
+        },
+        "typview.scrollRenderDelay": {
+          "type": "number",
+          "default": 30,
+          "minimum": 0,
+          "maximum": 1000,
+          "description": "%configuration.scrollRenderDelay.description%"
+        },
+        "typview.disableFontFace": {
+          "type": "boolean",
+          "default": true,
+          "description": "%configuration.disableFontFace.description%"
         }
       }
     }

@@ -1,11 +1,13 @@
 import { spawn, ChildProcessWithoutNullStreams } from "node:child_process";
 import * as path from "node:path";
+import * as vscode from "vscode";
 import { FontMapping, FontResources, scanFontFiles } from "./localResources";
 
 export interface CompileRequest {
   source: string;
   fileName: string;
   revision: number;
+  cacheMaxAge: number;
 }
 
 export interface CompileTimings {
@@ -29,6 +31,7 @@ export interface JumpRequest {
   page: number;
   x: number;
   y: number;
+  language: string;
 }
 
 export type JumpTarget =
@@ -65,7 +68,7 @@ interface PendingRequest {
 
 export class CompilationCancelledError extends Error {
   constructor() {
-    super("Typst compilation was cancelled.");
+    super(vscode.l10n.t("Typst compilation was cancelled."));
     this.name = "CompilationCancelledError";
   }
 }
@@ -97,10 +100,10 @@ export class TypstCompiler {
     }, request.fileName);
     const roundTrip = performance.now() - started;
     if (response.type === "compileError") {
-      throw new Error(response.message || "Typst 编译失败。");
+      throw new Error(response.message || vscode.l10n.t("Typst compilation failed."));
     }
     if (!Buffer.isBuffer(response.pdf) || response.duration === undefined) {
-      throw new Error("Typst WASM 引擎返回了无效的编译结果。");
+      throw new Error(vscode.l10n.t("The Typst WASM engine returned an invalid compilation result."));
     }
     const encodeStarted = performance.now();
     const pdf = response.pdf.toString("base64");
@@ -168,7 +171,7 @@ export class TypstCompiler {
       return this.child;
     }
     if (!hostFileName) {
-      throw new Error("Typst WASM 引擎尚未启动。");
+      throw new Error(vscode.l10n.t("The Typst WASM engine has not started."));
     }
     this.inputBuffer = Buffer.alloc(0);
     this.binaryResponse = undefined;
@@ -194,7 +197,7 @@ export class TypstCompiler {
       if (this.child !== child) {
         return;
       }
-      this.stop(new Error(`无法启动 Typst WASM 引擎：${error.message}`));
+      this.stop(new Error(vscode.l10n.t("Failed to start Typst WASM engine: {0}", error.message)));
     });
     child.once("close", code => {
       if (this.child !== child) {
@@ -202,8 +205,8 @@ export class TypstCompiler {
       }
       if (!this.disposed) {
         const message = code === 0
-          ? "Typst WASM 引擎已退出。"
-          : this.stderr.trim() || `Typst WASM 引擎退出，退出码：${code}。`;
+          ? vscode.l10n.t("The Typst WASM engine exited.")
+          : this.stderr.trim() || vscode.l10n.t("The Typst WASM engine exited with code {0}.", code ?? "unknown");
         this.stop(new Error(message));
       }
     });

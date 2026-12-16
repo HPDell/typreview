@@ -13,6 +13,11 @@ typreview 是一个 VS Code 的 Typst 文档预览扩展。它通过常驻 Typst
 - 编译失败时保留原预览并显示 Typst 诊断信息。
 - 未保存的文档内容也可以直接预览。
 - 自动使用本机安装的系统字体，并支持添加自定义字体目录。
+- 界面支持英语和简体中文，自动跟随 VS Code 显示语言。
+
+## 界面语言
+
+扩展默认使用英语，并在 VS Code 使用简体中文时显示中文。可通过 VS Code 命令 `Configure Display Language` 切换显示语言，重启后生效；无需单独配置扩展语言。
 
 ## 环境要求
 
@@ -70,6 +75,22 @@ WASM 引擎输出到 `engine/typreview-engine.wasm`。同一个 VSIX 可用于�
 ```
 
 单位为毫秒。
+
+### 编译与渲染性能
+
+```json
+"typview.engineCacheMaxAge": 10,
+"typview.renderOverscan": 400,
+"typview.renderDelay": 100,
+"typview.scrollRenderDelay": 30,
+"typview.disableFontFace": true
+```
+
+- `engineCacheMaxAge`：保留 Typst `comemo` 缓存的最大代数，范围为 `0`–`100`。设为 `0` 时每次刷新后清除编译缓存；修改后自动重建引擎配置，但不重启 WASI 进程。
+- `renderOverscan`：视口外需要渲染的最小距离，单位为像素。实际预渲染范围始终至少包含一个视口高度。
+- `renderDelay`：缩放或视口尺寸变化后重新渲染的延迟，单位为毫秒。
+- `scrollRenderDelay`：滚动后加载并渲染新可见页面的延迟，单位为毫秒。
+- `disableFontFace`：默认直接绘制 PDF 内嵌字体字形，避免浏览器首次加载 `FontFace` 的开销。如果文档字体显示异常，可设为 `false`；修改后自动重新加载 PDF。
 
 ### 本地字体
 

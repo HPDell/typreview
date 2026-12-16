@@ -36,6 +36,8 @@ enum Request {
         source: String,
         #[serde(default, rename = "fontFiles")]
         font_files: Vec<String>,
+        #[serde(rename = "cacheMaxAge")]
+        cache_max_age: usize,
     },
     #[serde(rename = "jump")]
     Jump {
@@ -44,6 +46,8 @@ enum Request {
         page: usize,
         x: f64,
         y: f64,
+        #[serde(default)]
+        language: String,
     },
 }
 
@@ -78,6 +82,7 @@ struct Session {
     file_name: PathBuf,
     root: PathBuf,
     revision: u64,
+    cache_max_age: usize,
 }
 
 struct ClickWorld<'a, 'b>(&'a TypstWorld<'b>);
@@ -141,14 +146,27 @@ fn main() {
                 file_name,
                 source,
                 font_files,
-            }) => compile(id, revision, &file_name, &source, &font_files, &mut session),
+                cache_max_age,
+            }) => compile(
+                id,
+                revision,
+                &file_name,
+                &source,
+                &font_files,
+                cache_max_age,
+                &mut session,
+            ),
             Ok(Request::Jump {
                 id,
                 revision,
                 page,
                 x,
                 y,
-            }) => (jump(id, revision, page, x, y, session.as_ref()), None),
+                language,
+            }) => (
+                jump(id, revision, page, x, y, &language, session.as_ref()),
+                None,
+            ),
             Err(error) => (
                 json!({"type": "protocolError", "message": error.to_string()}),
                 None,
@@ -188,7 +206,13 @@ fn wasm_fonts(paths: &[String]) -> Vec<typst::text::Font> {
         .clone()
 }
 
-fn create_session(file_name: &Path, root: PathBuf, source: &str, font_files: &[String]) -> Session {
+fn create_session(
+    file_name: &Path,
+    root: PathBuf,
+    source: &str,
+    font_files: &[String],
+    cache_max_age: usize,
+) -> Session {
     let main_source = Arc::new(Mutex::new(Source::new(
         MAIN_FILE.into_file_id(),
         source.to_owned(),
@@ -219,12 +243,13 @@ fn create_session(file_name: &Path, root: PathBuf, source: &str, font_files: &[S
             .add_file_resolver(cache_resolver.into_cached())
     };
     Session {
-        engine: builder.comemo_evict_max_age(Some(10)).build(),
+        engine: builder.comemo_evict_max_age(Some(cache_max_age)).build(),
         document: None,
         main_source,
         file_name: file_name.to_path_buf(),
         root,
         revision: 0,
+        cache_max_age,
     }
 }
 
@@ -234,18 +259,29 @@ fn compile(
     file_name: &str,
     source: &str,
     font_files: &[String],
+    cache_max_age: usize,
     session: &mut Option<Session>,
 ) -> (Value, Option<Vec<u8>>) {
     let started = Instant::now();
     let path = PathBuf::from(file_name);
     let root = path.parent().unwrap_or(Path::new(".")).to_path_buf();
     let rebuild = match session.as_ref() {
-        Some(session) => session.file_name != path || session.root != root,
+        Some(session) => {
+            session.file_name != path
+                || session.root != root
+                || session.cache_max_age != cache_max_age
+        }
         None => true,
     };
     let engine_started = Instant::now();
     if rebuild {
-        *session = Some(create_session(&path, root, source, font_files));
+        *session = Some(create_session(
+            &path,
+            root,
+            source,
+            font_files,
+            cache_max_age,
+        ));
     }
     let engine_duration = if rebuild {
         engine_started.elapsed().as_millis()
@@ -324,17 +360,36 @@ fn compile(
     }
 }
 
-fn jump(id: u64, revision: u64, page: usize, x: f64, y: f64, session: Option<&Session>) -> Value {
+fn jump(
+    id: u64,
+    revision: u64,
+    page: usize,
+    x: f64,
+    y: f64,
+    language: &str,
+    session: Option<&Session>,
+) -> Value {
     let Some(session) = session else {
         return json!({"id": id, "type": "jump", "target": Value::Null});
     };
     if session.revision != revision {
+        let message = if language.to_lowercase().starts_with("zh") {
+            format!(
+                "预览版本不一致：点击版本 {revision}，引擎版本 {}",
+                session.revision
+            )
+        } else {
+            format!(
+                "Preview version mismatch: clicked revision {revision}, engine revision {}",
+                session.revision
+            )
+        };
         return json!({
             "id": id,
             "type": "jump",
             "target": {
                 "kind": "error",
-                "message": format!("预览版本不一致：点击版本 {revision}，引擎版本 {}", session.revision),
+                "message": message,
             },
         });
     }
@@ -363,14 +418,20 @@ fn jump(id: u64, revision: u64, page: usize, x: f64, y: f64, session: Option<&Se
                         .realize(&session.root)
                         .map_err(|error| error.to_string())?
                 };
-                let line = source
-                    .lines()
-                    .byte_to_line(offset)
-                    .ok_or_else(|| "无法解析源码行号".to_string())?;
-                let line_start = source
-                    .lines()
-                    .line_to_byte(line)
-                    .ok_or_else(|| "无法解析源码行起点".to_string())?;
+                let line = source.lines().byte_to_line(offset).ok_or_else(|| {
+                    if language.to_lowercase().starts_with("zh") {
+                        "无法解析源码行号".to_string()
+                    } else {
+                        "Unable to resolve the source line number".to_string()
+                    }
+                })?;
+                let line_start = source.lines().line_to_byte(line).ok_or_else(|| {
+                    if language.to_lowercase().starts_with("zh") {
+                        "无法解析源码行起点".to_string()
+                    } else {
+                        "Unable to resolve the source line start".to_string()
+                    }
+                })?;
                 let character = source.text()[line_start..offset].encode_utf16().count();
                 Ok(json!({
                     "kind": "source",

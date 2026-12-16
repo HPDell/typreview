@@ -15,6 +15,25 @@ const errorPanel = document.getElementById("error");
 const errorMessage = document.getElementById("error-message");
 
 const zoomModes = ["fit-width", "fit-height", "20", "50", "100", "150"];
+let strings = {
+  pdfRenderingFailed: "PDF rendering failed",
+  renderingPdf: "Rendering PDF…",
+  pageLabel: "Page {0}",
+  clickToSource: "Click to jump to the corresponding source location",
+  pageClickToSource: "Page {0}, click to jump to source",
+  noPages: "The document has no pages to display.",
+  statusSummary: "{0} pages · Engine {1} s · PDF {2} ms",
+  timingEngine: "Engine initialization: {0} ms",
+  timingSource: "Incremental source update: {0} ms",
+  timingCompile: "Typst compilation: {0} ms",
+  timingPdf: "PDF export: {0} ms",
+  timingIpc: "Process communication: {0} ms",
+  timingEncode: "Preview transport encoding: {0} ms",
+  timingRender: "PDF loading and initial page scheduling: {0} ms",
+  compiling: "Compiling…",
+  compilationFailed: "Compilation failed",
+  sourceNotFound: "No corresponding source location found",
+};
 let zoom = vscode.getState()?.zoom || "fit-width";
 let pdfDocument;
 let loadingTask;
@@ -22,12 +41,23 @@ let pageEntries = [];
 let currentPage = 0;
 let currentScale = 1;
 let pageCrop = 0;
+let renderOverscan = 400;
+let renderDelay = 100;
+let scrollRenderDelay = 30;
+let disableFontFace = true;
 let renderedRevision = 0;
 let scrollFrame = 0;
 let renderTimer;
 let renderGeneration = 0;
 let loadGeneration = 0;
 let latestPdfRevision = 0;
+
+function format(message, ...values) {
+  return message.replace(/\{(\d+)\}/g, (placeholder, index) => {
+    const value = values[Number(index)];
+    return value === undefined ? placeholder : String(value);
+  });
+}
 
 function setStatus(message) {
   status.textContent = message;
@@ -36,7 +66,7 @@ function setStatus(message) {
 function showRenderError(error) {
   errorMessage.textContent = error instanceof Error ? error.message : String(error);
   errorPanel.hidden = false;
-  setStatus("PDF 渲染失败");
+  setStatus(strings.pdfRenderingFailed);
 }
 
 function setZoom(nextZoom, notify = true) {
@@ -107,7 +137,7 @@ function applyZoom() {
   }
 }
 
-function scheduleRender(delay = 100) {
+function scheduleRender(delay = renderDelay) {
   clearTimeout(renderTimer);
   renderTimer = setTimeout(() => {
     void renderPages().catch(showRenderError);
@@ -178,7 +208,7 @@ async function renderPages() {
     return;
   }
   const viewportRect = viewport.getBoundingClientRect();
-  const overscan = Math.max(400, viewport.clientHeight);
+  const overscan = Math.max(renderOverscan, viewport.clientHeight);
   const visibleEntries = pageEntries.filter(entry => {
     const rect = entry.canvas.getBoundingClientRect();
     return rect.bottom >= viewportRect.top - overscan && rect.top <= viewportRect.bottom + overscan;
@@ -250,10 +280,10 @@ function pdfBytes(base64) {
 async function renderPdf(message) {
   const renderStarted = performance.now();
   errorPanel.hidden = true;
-  setStatus("渲染 PDF…");
+  setStatus(strings.renderingPdf);
   const generation = ++loadGeneration;
   loadingTask?.destroy();
-  const task = getDocument({ data: pdfBytes(message.pdf), isEvalSupported: false, disableFontFace: true });
+  const task = getDocument({ data: pdfBytes(message.pdf), isEvalSupported: false, disableFontFace });
   loadingTask = task;
   let nextDocument;
   try {
@@ -283,11 +313,11 @@ async function renderPdf(message) {
   const nextEntries = Array.from({ length: nextDocument.numPages }, (_, index) => {
     const figure = document.createElement("figure");
     figure.className = "page";
-    figure.setAttribute("aria-label", `第 ${index + 1} 页`);
+    figure.setAttribute("aria-label", format(strings.pageLabel, index + 1));
     const canvas = document.createElement("canvas");
-    canvas.title = "点击跳转到对应源码";
+    canvas.title = strings.clickToSource;
     canvas.setAttribute("role", "button");
-    canvas.setAttribute("aria-label", `第 ${index + 1} 页，点击跳转到源码`);
+    canvas.setAttribute("aria-label", format(strings.pageClickToSource, index + 1));
     const entry = {
       document: nextDocument,
       generation: documentGeneration,
@@ -319,7 +349,7 @@ async function renderPdf(message) {
   pageEntries = nextEntries;
   pagesContainer.replaceChildren(...pageEntries.map(entry => entry.figure));
   emptyState.hidden = pageEntries.length > 0;
-  emptyState.textContent = pageEntries.length === 0 ? "文档没有可显示的页面。" : "";
+  emptyState.textContent = pageEntries.length === 0 ? strings.noPages : "";
   applyZoom();
   updateCurrentPage();
   await previousDocument?.destroy();
@@ -339,16 +369,21 @@ async function renderPdf(message) {
     return;
   }
   const renderDuration = performance.now() - renderStarted;
-  setStatus(`${pageEntries.length} 页 · 引擎 ${(message.duration / 1000).toFixed(2)} 秒 · PDF ${Math.round(renderDuration)} ms`);
+  setStatus(format(
+    strings.statusSummary,
+    pageEntries.length,
+    (message.duration / 1000).toFixed(2),
+    Math.round(renderDuration),
+  ));
   const timings = message.timings;
   status.title = [
-    `引擎初始化：${Math.round(timings.engine)} ms`,
-    `源码增量更新：${Math.round(timings.source)} ms`,
-    `Typst 编译：${Math.round(timings.compile)} ms`,
-    `PDF 导出：${Math.round(timings.pdf)} ms`,
-    `进程通信：${Math.round(timings.ipc)} ms`,
-    `预览传输编码：${Math.round(timings.encode)} ms`,
-    `PDF 加载及首页渲染调度：${Math.round(renderDuration)} ms`,
+    format(strings.timingEngine, Math.round(timings.engine)),
+    format(strings.timingSource, Math.round(timings.source)),
+    format(strings.timingCompile, Math.round(timings.compile)),
+    format(strings.timingPdf, Math.round(timings.pdf)),
+    format(strings.timingIpc, Math.round(timings.ipc)),
+    format(strings.timingEncode, Math.round(timings.encode)),
+    format(strings.timingRender, Math.round(renderDuration)),
   ].join("\n");
   void renderPages().catch(error => {
     if (generation === loadGeneration) {
@@ -369,7 +404,7 @@ viewport.addEventListener("scroll", () => {
   if (!scrollFrame) {
     scrollFrame = requestAnimationFrame(updateCurrentPage);
   }
-  scheduleRender(30);
+  scheduleRender(scrollRenderDelay);
 }, { passive: true });
 
 viewport.addEventListener("wheel", event => {
@@ -407,11 +442,17 @@ window.addEventListener("message", event => {
   const message = event.data;
   switch (message.type) {
     case "configure":
+      renderOverscan = message.renderOverscan;
+      renderDelay = message.renderDelay;
+      scrollRenderDelay = message.scrollRenderDelay;
+      disableFontFace = message.disableFontFace;
+      strings = message.strings;
       setPageCrop(message.pageCrop);
       setZoom(message.zoom, false);
+      scheduleRender(0);
       break;
     case "compileStarted":
-      setStatus("编译中…");
+      setStatus(strings.compiling);
       break;
     case "compiled":
       latestPdfRevision = message.revision;
@@ -425,10 +466,10 @@ window.addEventListener("message", event => {
     case "compileError":
       errorMessage.textContent = message.message;
       errorPanel.hidden = false;
-      setStatus("编译失败");
+      setStatus(strings.compilationFailed);
       break;
     case "sourceNotFound":
-      setStatus(message.message || "未找到对应的源码位置");
+      setStatus(message.message || strings.sourceNotFound);
       break;
     case "scrollToPosition":
       goToPage(message.page - 1, message.y);

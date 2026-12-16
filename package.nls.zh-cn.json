@@ -1,0 +1,23 @@
+{
+  "displayName": "typreview",
+  "description": "便携式 Typst WASM 预览，支持增量编译、本地字体、源码跳转、连续滚动和灵活的缩放控制。",
+  "category": "typreview",
+  "command.openPreview.title": "打开预览",
+  "command.refreshPreview.title": "刷新预览",
+  "configuration.title": "typreview",
+  "configuration.fontPaths.description": "供 WASM 引擎使用的额外本地字体目录，支持 TTF、TTC、OTF 和 OTC 字体。",
+  "configuration.pageCrop.description": "从每条边缘裁掉的页面宽度百分比。设为 0 可禁用裁剪。",
+  "configuration.refreshBehavior.onEdit.label": "文件编辑时",
+  "configuration.refreshBehavior.onSave.label": "文件保存时",
+  "configuration.refreshBehavior.never.label": "永不",
+  "configuration.refreshBehavior.onEdit.description": "源文档编辑后自动重新编译。",
+  "configuration.refreshBehavior.onSave.description": "仅在源文档保存时自动重新编译。",
+  "configuration.refreshBehavior.never.description": "禁用自动重新编译；仍可手动刷新预览。",
+  "configuration.refreshBehavior.description": "控制预览自动刷新的时机。",
+  "configuration.debounce.description": "源码更改后延迟多少毫秒开始重新编译。",
+  "configuration.engineCacheMaxAge.description": "保留 Typst comemo 缓存的最大代数。设为 0 时每次刷新后清除编译缓存。",
+  "configuration.renderOverscan.description": "视口外渲染 PDF 页面的最小像素距离。始终包含当前视口高度。",
+  "configuration.renderDelay.description": "缩放或视口变化后延迟多少毫秒重新渲染页面。",
+  "configuration.scrollRenderDelay.description": "滚动后延迟多少毫秒渲染新可见的页面。",
+  "configuration.disableFontFace.description": "直接绘制 PDF 内嵌字体字形，而不使用浏览器 FontFace API。如果文档字体渲染不兼容，可禁用此选项。"
+}
