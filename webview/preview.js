@@ -28,7 +28,6 @@ let strings = {
   timingCompile: "Typst compilation: {0} ms",
   timingPdf: "PDF export: {0} ms",
   timingIpc: "Process communication: {0} ms",
-  timingEncode: "Preview transport encoding: {0} ms",
   timingRender: "PDF loading and initial page scheduling: {0} ms",
   compiling: "Compiling…",
   compilationFailed: "Compilation failed",
@@ -268,22 +267,13 @@ function goRelative(direction) {
   goToPage(currentPage + direction);
 }
 
-function pdfBytes(base64) {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-  return bytes;
-}
-
 async function renderPdf(message) {
   const renderStarted = performance.now();
   errorPanel.hidden = true;
   setStatus(strings.renderingPdf);
   const generation = ++loadGeneration;
   loadingTask?.destroy();
-  const task = getDocument({ data: pdfBytes(message.pdf), isEvalSupported: false, disableFontFace });
+  const task = getDocument({ data: message.pdf, isEvalSupported: false, disableFontFace });
   loadingTask = task;
   let nextDocument;
   try {
@@ -356,18 +346,6 @@ async function renderPdf(message) {
   if (generation !== loadGeneration) {
     return;
   }
-  if (nextEntries[0]) {
-    const firstRender = renderEntry(nextEntries[0]);
-    void firstRender.catch(error => {
-      if (generation === loadGeneration) {
-        showRenderError(error);
-      }
-    });
-    await Promise.resolve();
-  }
-  if (generation !== loadGeneration) {
-    return;
-  }
   const renderDuration = performance.now() - renderStarted;
   setStatus(format(
     strings.statusSummary,
@@ -382,7 +360,6 @@ async function renderPdf(message) {
     format(strings.timingCompile, Math.round(timings.compile)),
     format(strings.timingPdf, Math.round(timings.pdf)),
     format(strings.timingIpc, Math.round(timings.ipc)),
-    format(strings.timingEncode, Math.round(timings.encode)),
     format(strings.timingRender, Math.round(renderDuration)),
   ].join("\n");
   void renderPages().catch(error => {

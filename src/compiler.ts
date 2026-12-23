@@ -6,6 +6,7 @@ import { FontMapping, FontResources, scanFontFiles } from "./localResources";
 export interface CompileRequest {
   source: string;
   fileName: string;
+  projectRoot?: string;
   revision: number;
   cacheMaxAge: number;
 }
@@ -16,11 +17,10 @@ export interface CompileTimings {
   compile: number;
   pdf: number;
   ipc: number;
-  encode: number;
 }
 
 export interface CompileResult {
-  pdf: string;
+  pdf: ArrayBuffer;
   warnings: string[];
   duration: number;
   timings: CompileTimings;
@@ -52,7 +52,7 @@ interface EngineOptions {
 interface EngineResponse {
   id: number;
   type: string;
-  pdf?: Buffer;
+  pdf?: ArrayBuffer;
   pdfLength?: number;
   warnings?: string[];
   duration?: number;
@@ -76,8 +76,8 @@ export class CompilationCancelledError extends Error {
 export class TypstCompiler {
   private child: ChildProcessWithoutNullStreams | undefined;
   private nextId = 1;
-  private inputBuffer: Buffer = Buffer.alloc(0);
-  private binaryResponse: { response: EngineResponse; length: number } | undefined;
+  private responseHeader: Buffer = Buffer.alloc(0);
+  private binaryResponse: { response: EngineResponse; bytes: Uint8Array<ArrayBuffer>; offset: number } | undefined;
   private stderr = "";
   private projectRoot: string | undefined;
   private fontMappings: FontMapping[] = [];
@@ -87,7 +87,12 @@ export class TypstCompiler {
 
   constructor(private readonly options: EngineOptions) {}
 
-  async compile(request: CompileRequest): Promise<CompileResult> {
+  async compile({ projectRoot: configuredRoot, ...request }: CompileRequest): Promise<CompileResult> {
+    const projectRoot = configuredRoot ?? path.dirname(path.resolve(request.fileName));
+    const relative = path.relative(projectRoot, request.fileName);
+    if (!relative || path.isAbsolute(relative) || relative === ".." || relative.startsWith(`..${path.sep}`)) {
+      throw new Error(vscode.l10n.t("The Typst project root must contain the file being previewed: {0}", projectRoot));
+    }
     this.fontResources ||= scanFontFiles(this.options.fontDirectories);
     const resources = await this.fontResources;
     this.fontMappings = resources.mappings;
@@ -95,21 +100,18 @@ export class TypstCompiler {
     const response = await this.request({
       type: "compile",
       ...request,
-      fileName: `/project/${path.basename(request.fileName)}`,
+      fileName: `/project/${relative.split(path.sep).join("/")}`,
       fontFiles: resources.files,
-    }, request.fileName);
+    }, projectRoot);
     const roundTrip = performance.now() - started;
     if (response.type === "compileError") {
       throw new Error(response.message || vscode.l10n.t("Typst compilation failed."));
     }
-    if (!Buffer.isBuffer(response.pdf) || response.duration === undefined) {
+    if (!(response.pdf instanceof ArrayBuffer) || response.duration === undefined) {
       throw new Error(vscode.l10n.t("The Typst WASM engine returned an invalid compilation result."));
     }
-    const encodeStarted = performance.now();
-    const pdf = response.pdf.toString("base64");
-    const encode = performance.now() - encodeStarted;
     return {
-      pdf,
+      pdf: response.pdf,
       warnings: response.warnings || [],
       duration: response.duration,
       timings: {
@@ -118,7 +120,6 @@ export class TypstCompiler {
         compile: response.timings?.compile || 0,
         pdf: response.timings?.pdf || 0,
         ipc: Math.max(0, roundTrip - response.duration),
-        encode,
       },
     };
   }
@@ -127,11 +128,12 @@ export class TypstCompiler {
     if (!this.child) {
       return null;
     }
+    const projectRoot = this.projectRoot;
     const response = await this.request({ type: "jump", ...request });
     const target = response.target;
-    if (target?.kind === "source" && this.projectRoot && target.fileName.startsWith("/project/")) {
+    if (target?.kind === "source" && projectRoot && target.fileName.startsWith("/project/")) {
       const relative = target.fileName.slice("/project/".length).split("/");
-      return { ...target, fileName: path.join(this.projectRoot, ...relative) };
+      return { ...target, fileName: path.join(projectRoot, ...relative) };
     }
     return target ?? null;
   }
@@ -143,16 +145,16 @@ export class TypstCompiler {
 
   private request(
     message: Record<string, unknown>,
-    hostFileName?: string,
+    projectRoot?: string,
   ): Promise<EngineResponse> {
     if (this.disposed) {
       return Promise.reject(new CompilationCancelledError());
     }
     const id = this.nextId++;
     return new Promise<EngineResponse>((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
       try {
-        const child = this.ensureChild(hostFileName);
+        const child = this.ensureChild(projectRoot);
+        this.pending.set(id, { resolve, reject });
         child.stdin.write(`${JSON.stringify({ ...message, id })}\n`, error => {
           if (error) {
             this.pending.delete(id);
@@ -166,17 +168,20 @@ export class TypstCompiler {
     });
   }
 
-  private ensureChild(hostFileName?: string): ChildProcessWithoutNullStreams {
+  private ensureChild(projectRoot?: string): ChildProcessWithoutNullStreams {
     if (this.child && this.child.exitCode === null && !this.child.killed) {
-      return this.child;
+      if (!projectRoot || this.projectRoot === projectRoot) {
+        return this.child;
+      }
+      this.stop(new Error(vscode.l10n.t("The Typst project root changed. Please try again.")));
     }
-    if (!hostFileName) {
+    if (!projectRoot) {
       throw new Error(vscode.l10n.t("The Typst WASM engine has not started."));
     }
-    this.inputBuffer = Buffer.alloc(0);
+    this.responseHeader = Buffer.alloc(0);
     this.binaryResponse = undefined;
     this.stderr = "";
-    this.projectRoot = path.dirname(hostFileName);
+    this.projectRoot = projectRoot;
     const child = spawn(process.execPath, [
       this.options.runnerPath,
       this.options.wasmPath,
@@ -189,9 +194,15 @@ export class TypstCompiler {
       env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
     });
     this.child = child;
-    child.stdout.on("data", (chunk: Buffer) => this.onStdout(chunk));
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (this.child === child) {
+        this.onStdout(chunk);
+      }
+    });
     child.stderr.on("data", (chunk: Buffer) => {
-      this.stderr = (this.stderr + chunk.toString("utf8")).slice(-16000);
+      if (this.child === child) {
+        this.stderr = (this.stderr + chunk.toString("utf8")).slice(-16000);
+      }
     });
     child.once("error", (error: NodeJS.ErrnoException) => {
       if (this.child !== child) {
@@ -214,34 +225,37 @@ export class TypstCompiler {
   }
 
   private onStdout(chunk: Buffer): void {
-    this.inputBuffer = this.inputBuffer.length === 0
-      ? chunk
-      : Buffer.concat([this.inputBuffer, chunk]);
-    while (true) {
+    while (chunk.length > 0) {
       if (this.binaryResponse) {
-        const { response, length } = this.binaryResponse;
-        if (this.inputBuffer.length < length) {
-          return;
+        const frame = this.binaryResponse;
+        const count = Math.min(chunk.length, frame.bytes.length - frame.offset);
+        frame.bytes.set(chunk.subarray(0, count), frame.offset);
+        frame.offset += count;
+        chunk = chunk.subarray(count);
+        if (frame.offset === frame.bytes.length) {
+          frame.response.pdf = frame.bytes.buffer;
+          this.binaryResponse = undefined;
+          this.resolveResponse(frame.response);
         }
-        response.pdf = this.inputBuffer.subarray(0, length);
-        this.inputBuffer = this.inputBuffer.subarray(length);
-        this.binaryResponse = undefined;
-        this.resolveResponse(response);
         continue;
       }
-      const newline = this.inputBuffer.indexOf("\n");
+      const newline = chunk.indexOf("\n");
       if (newline < 0) {
+        this.responseHeader = Buffer.concat([this.responseHeader, chunk]);
         return;
       }
-      const line = this.inputBuffer.subarray(0, newline).toString("utf8");
-      this.inputBuffer = this.inputBuffer.subarray(newline + 1);
+      const header = chunk.subarray(0, newline);
+      const line = (this.responseHeader.length ? Buffer.concat([this.responseHeader, header]) : header).toString("utf8");
+      this.responseHeader = Buffer.alloc(0);
+      chunk = chunk.subarray(newline + 1);
       if (!line.trim()) {
         continue;
       }
       try {
         const response = JSON.parse(line) as EngineResponse;
-        if (response.type === "compiled" && Number.isSafeInteger(response.pdfLength) && response.pdfLength! >= 0) {
-          this.binaryResponse = { response, length: response.pdfLength! };
+        const length = response.pdfLength;
+        if (response.type === "compiled" && typeof length === "number" && Number.isSafeInteger(length) && length > 0) {
+          this.binaryResponse = { response, bytes: new Uint8Array(length), offset: 0 };
         } else {
           this.resolveResponse(response);
         }
@@ -262,6 +276,8 @@ export class TypstCompiler {
   private stop(error: Error): void {
     const child = this.child;
     this.child = undefined;
+    this.responseHeader = Buffer.alloc(0);
+    this.binaryResponse = undefined;
     child?.kill();
     for (const [id, pending] of this.pending) {
       this.pending.delete(id);

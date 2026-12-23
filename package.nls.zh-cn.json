@@ -5,6 +5,7 @@
   "command.openPreview.title": "打开预览",
   "command.refreshPreview.title": "刷新预览",
   "configuration.title": "typreview",
+  "configuration.projectRoot.description": "指定 Typst 项目根目录。留空时使用文档所属的 VS Code 工作区文件夹，单独打开文件时自动识别。相对路径以工作区文件夹为基准，单独打开文件时以文档所在目录为基准。",
   "configuration.fontPaths.description": "供 WASM 引擎使用的额外本地字体目录，支持 TTF、TTC、OTF 和 OTC 字体。",
   "configuration.pageCrop.description": "从每条边缘裁掉的页面宽度百分比。设为 0 可禁用裁剪。",
   "configuration.refreshBehavior.onEdit.label": "文件编辑时",

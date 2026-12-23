@@ -41,10 +41,12 @@ export function activate(context: vscode.ExtensionContext): void {
         "typview.scrollRenderDelay",
         "typview.disableFontFace",
         "typview.engineCacheMaxAge",
+        "typview.projectRoot",
       ].some(configuration => event.affectsConfiguration(configuration));
       if (affectsPreview) {
         const recompile = event.affectsConfiguration("typview.disableFontFace")
-          || event.affectsConfiguration("typview.engineCacheMaxAge");
+          || event.affectsConfiguration("typview.engineCacheMaxAge")
+          || event.affectsConfiguration("typview.projectRoot");
         PreviewPanel.updateConfigurations(recompile);
       }
     }),

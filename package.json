@@ -53,6 +53,12 @@
     "configuration": {
       "title": "%configuration.title%",
       "properties": {
+        "typview.projectRoot": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "description": "%configuration.projectRoot.description%"
+        },
         "typview.fontPaths": {
           "type": "array",
           "items": {

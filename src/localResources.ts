@@ -15,6 +15,21 @@ export interface FontResources {
 const fontExtensions = new Set([".ttf", ".ttc", ".otf", ".otc"]);
 const cache = new Map<string, Promise<FontResources>>();
 
+export async function findProjectRoot(fileName: string): Promise<string> {
+  const fileDirectory = path.dirname(path.resolve(fileName));
+  for (let directory = fileDirectory; ; directory = path.dirname(directory)) {
+    const markers = await Promise.all(["typst.toml", ".git"].map(marker =>
+      fs.promises.stat(path.join(directory, marker)).catch(() => undefined),
+    ));
+    if (markers[0]?.isFile() || markers[1]?.isDirectory() || markers[1]?.isFile()) {
+      return directory;
+    }
+    if (path.dirname(directory) === directory) {
+      return fileDirectory;
+    }
+  }
+}
+
 export function systemFontDirectories(): string[] {
   const home = os.homedir();
   switch (process.platform) {

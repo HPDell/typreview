@@ -2449,6 +2449,7 @@ dependencies = [
  "comemo",
  "serde",
  "serde_json",
+ "ttf-parser",
  "typst",
  "typst-as-lib",
  "typst-ide",

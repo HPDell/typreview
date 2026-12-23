@@ -2,7 +2,7 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import { CompilationCancelledError, TypstCompiler } from "./compiler";
 import { previewStrings } from "./localization";
-import { systemFontDirectories, typstPackageCacheDirectory, typstPackageDirectory } from "./localResources";
+import { findProjectRoot, systemFontDirectories, typstPackageCacheDirectory, typstPackageDirectory } from "./localResources";
 
 type ZoomMode = "fit-width" | "fit-height" | "20" | "50" | "100" | "150";
 type RefreshBehavior = "onEdit" | "onSave" | "never";
@@ -161,7 +161,10 @@ export class PreviewPanel {
     try {
       while (!this.disposed) {
         startedRevision = this.revision;
-        const configuration = vscode.workspace.getConfiguration("typview", vscode.Uri.file(this.fileName));
+        const uri = vscode.Uri.file(this.fileName);
+        const configuration = vscode.workspace.getConfiguration("typview", uri);
+        const workspaceRoot = vscode.workspace.getWorkspaceFolder(uri)?.uri.fsPath;
+        const configuredRoot = configuration.get<string>("projectRoot", "").trim();
         const request = {
           source: this.source,
           fileName: this.fileName,
@@ -171,7 +174,10 @@ export class PreviewPanel {
 
         await this.postMessage({ type: "compileStarted" });
         try {
-          const result = await this.compiler.compile(request);
+          const projectRoot = configuredRoot
+            ? path.resolve(workspaceRoot ?? path.dirname(request.fileName), configuredRoot)
+            : workspaceRoot ?? await findProjectRoot(request.fileName);
+          const result = await this.compiler.compile({ ...request, projectRoot });
           if (startedRevision !== this.revision || this.disposed) {
             continue;
           }

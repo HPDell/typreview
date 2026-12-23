@@ -5,6 +5,7 @@
   "command.openPreview.title": "Open Preview",
   "command.refreshPreview.title": "Refresh Preview",
   "configuration.title": "typreview",
+  "configuration.projectRoot.description": "Overrides the Typst root. Leave empty to use the VS Code workspace folder containing the document, or automatic detection for standalone files. Relative paths are resolved from the workspace folder or the standalone document's directory.",
   "configuration.fontPaths.description": "Additional local directories containing TTF, TTC, OTF or OTC fonts for the WASM engine.",
   "configuration.pageCrop.description": "Percentage of the page width cropped from each edge. Set to 0 to disable cropping.",
   "configuration.refreshBehavior.onEdit.label": "When editing files",

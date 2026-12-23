@@ -28,7 +28,6 @@ export interface PreviewStrings {
   timingCompile: string;
   timingPdf: string;
   timingIpc: string;
-  timingEncode: string;
   timingRender: string;
   compiling: string;
   sourceNotFound: string;
@@ -63,7 +62,6 @@ export function previewStrings(): PreviewStrings {
     timingCompile: vscode.l10n.t("Typst compilation: {0} ms"),
     timingPdf: vscode.l10n.t("PDF export: {0} ms"),
     timingIpc: vscode.l10n.t("Process communication: {0} ms"),
-    timingEncode: vscode.l10n.t("Preview transport encoding: {0} ms"),
     timingRender: vscode.l10n.t("PDF loading and initial page scheduling: {0} ms"),
     compiling: vscode.l10n.t("Compiling…"),
     sourceNotFound: vscode.l10n.t("No corresponding source location found"),

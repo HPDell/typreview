@@ -1,4 +1,6 @@
 {
+  "The Typst project root must contain the file being previewed: {0}": "Typst 项目根目录必须包含正在预览的文件：{0}",
+  "The Typst project root changed. Please try again.": "Typst 项目根目录已更改，请重试。",
   "Open a Typst (.typ) document first.": "请先打开一个 Typst（.typ）文档。",
   "Typst compilation was cancelled.": "Typst 编译已取消。",
   "Typst compilation failed.": "Typst 编译失败。",
@@ -35,7 +37,6 @@
   "Typst compilation: {0} ms": "Typst 编译：{0} ms",
   "PDF export: {0} ms": "PDF 导出：{0} ms",
   "Process communication: {0} ms": "进程通信：{0} ms",
-  "Preview transport encoding: {0} ms": "预览传输编码：{0} ms",
   "PDF loading and initial page scheduling: {0} ms": "PDF 加载及首页渲染调度：{0} ms",
   "Compiling…": "编译中…",
   "No corresponding source location found": "未找到对应的源码位置"
